@@ -280,7 +280,7 @@ public final class MainActivity extends Activity {
                 moveLine.setPadding(0, dp(5), 0, dp(5));
                 moveLine.addView(tx(move.name, 13, WHITE, false),
                         new LinearLayout.LayoutParams(0, -2, 1));
-                moveLine.addView(tx(move.targetSets + " × " + move.targetReps, 12, MUTED, true));
+                moveLine.addView(tx(move.targetSets + " × " + repRange(move.targetReps, move.targetRepsMax), 12, MUTED, true));
                 session.addView(moveLine);
             }
             Button start = button(active == null ? "Start workout" : "Resume workout", LIME, BG, 15, true);
@@ -368,11 +368,12 @@ public final class MainActivity extends Activity {
                     new LinearLayout.LayoutParams(dp(35), -2));
             LinearLayout detail = column();
             detail.addView(tx(move.name, 15, WHITE, true));
-            detail.addView(tx("Machine  ·  " + move.targetSets + " sets  ·  "
-                    + move.targetReps + " reps", 12, MUTED, false));
+            detail.addView(tx(move.equipment + "  ·  " + move.targetSets + " sets  ·  "
+                    + repRange(move.targetReps, move.targetRepsMax) + " reps", 12, MUTED, false));
             line.addView(detail, new LinearLayout.LayoutParams(0, -2, 1));
             line.setContentDescription(move.name + ", " + move.targetSets
-                    + " sets, " + move.targetReps + " reps. Long press to edit.");
+                    + " sets, " + repRange(move.targetReps, move.targetRepsMax) + " reps on "
+                    + move.equipment + ". Long press to edit.");
             line.setOnLongClickListener(v -> { moveOptions(move); return true; });
             page.addView(line);
             if (i < plan.moves.size() - 1) page.addView(divider());
@@ -383,7 +384,7 @@ public final class MainActivity extends Activity {
         Button start = button("Start this workout", LIME, BG, 15, true);
         LinearLayout.LayoutParams startLp = lp(-1, dp(52)); startLp.topMargin = dp(11); page.addView(start, startLp);
         start.setOnClickListener(v -> openWorkout(plan.dayIndex));
-        TextView hint = tx("Machine-only starter plan · editable any time", 11, MUTED, false);
+        TextView hint = tx("Warm up 5-10 min. Rest 90-120 sec for compound moves and 60-90 sec for isolation; keep 1-3 reps in reserve. After lifting, walk 20-25 min at 3-6% incline or bike 10-15 min.", 11, MUTED, false);
         hint.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams hintLp = lp(-1, -2); hintLp.topMargin = dp(12); page.addView(hint, hintLp);
     }
@@ -1237,13 +1238,14 @@ public final class MainActivity extends Activity {
         return day == Calendar.SUNDAY ? 0 : day - 1;
     }
     private String dayName(int day) {
-        String[] names = {"Rest", "Push", "Pull", "Legs", "Upper", "Lower", "Full body"};
+        String[] names = {"Rest", "Push A", "Pull A", "Legs A", "Push B", "Pull B", "Legs B"};
         return day >= 0 && day < names.length ? names[day] : "Workout";
     }
     private String dayShort(int day) {
-        String[] names = {"", "PUSH", "PULL", "LEGS", "UPPER", "LOWER", "FULL"};
+        String[] names = {"", "PUSH A", "PULL A", "LEGS A", "PUSH B", "PULL B", "LEGS B"};
         return names[day];
     }
+    private String repRange(int min, int max) { return min == max ? Integer.toString(min) : min + "-" + max; }
     private String durationLabel(long start) { return duration((int)((System.currentTimeMillis() - start) / 1000)); }
     private String duration(int seconds) {
         seconds = Math.max(0, seconds);

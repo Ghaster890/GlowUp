@@ -20,13 +20,13 @@ import java.util.UUID;
 
 final class GlowDb extends SQLiteOpenHelper {
     private static final String DB_NAME = "glowup.db";
-    private static final int DB_VERSION = 2;
+    private static final int DB_VERSION = 3;
     GlowDb(Context context) { super(context, DB_NAME, null, DB_VERSION); }
     @Override public void onConfigure(SQLiteDatabase db) { db.setForeignKeyConstraintsEnabled(true); }
 
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE plan_days(day_index INTEGER PRIMARY KEY, title TEXT NOT NULL, focus TEXT NOT NULL)");
-        db.execSQL("CREATE TABLE plan_exercises(id INTEGER PRIMARY KEY AUTOINCREMENT, day_index INTEGER NOT NULL, name TEXT NOT NULL, target_sets INTEGER NOT NULL, target_reps INTEGER NOT NULL, sort_order INTEGER NOT NULL, FOREIGN KEY(day_index) REFERENCES plan_days(day_index) ON DELETE CASCADE)");
+        db.execSQL("CREATE TABLE plan_exercises(id INTEGER PRIMARY KEY AUTOINCREMENT, day_index INTEGER NOT NULL, name TEXT NOT NULL, equipment TEXT NOT NULL DEFAULT 'Machine', target_sets INTEGER NOT NULL, target_reps INTEGER NOT NULL, target_reps_max INTEGER NOT NULL, sort_order INTEGER NOT NULL, FOREIGN KEY(day_index) REFERENCES plan_days(day_index) ON DELETE CASCADE)");
         db.execSQL("CREATE TABLE workouts(id TEXT PRIMARY KEY, day_index INTEGER NOT NULL, title TEXT NOT NULL, started_at INTEGER NOT NULL, ended_at INTEGER NOT NULL DEFAULT 0)");
         db.execSQL("CREATE TABLE workout_exercises(id INTEGER PRIMARY KEY AUTOINCREMENT, workout_id TEXT NOT NULL, name TEXT NOT NULL, sort_order INTEGER NOT NULL, FOREIGN KEY(workout_id) REFERENCES workouts(id) ON DELETE CASCADE)");
         db.execSQL("CREATE TABLE workout_sets(id INTEGER PRIMARY KEY AUTOINCREMENT, exercise_id INTEGER NOT NULL, set_no INTEGER NOT NULL, weight_kg REAL NOT NULL DEFAULT 0, reps INTEGER NOT NULL DEFAULT 0, completed INTEGER NOT NULL DEFAULT 0, UNIQUE(exercise_id,set_no), FOREIGN KEY(exercise_id) REFERENCES workout_exercises(id) ON DELETE CASCADE)");
@@ -36,6 +36,12 @@ final class GlowDb extends SQLiteOpenHelper {
     }
     @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int newVersion) {
         if (oldVersion < 2) createStepTables(db);
+        if (oldVersion < 3) {
+            db.execSQL("ALTER TABLE plan_exercises ADD COLUMN equipment TEXT NOT NULL DEFAULT 'Machine'");
+            db.execSQL("ALTER TABLE plan_exercises ADD COLUMN target_reps_max INTEGER NOT NULL DEFAULT 10");
+            db.execSQL("UPDATE plan_exercises SET target_reps_max=target_reps");
+            seed(db);
+        }
     }
     private void createStepTables(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE IF NOT EXISTS step_days(day_key TEXT PRIMARY KEY, steps INTEGER NOT NULL DEFAULT 0 CHECK(steps>=0))");
@@ -43,39 +49,87 @@ final class GlowDb extends SQLiteOpenHelper {
     }
 
     private void seed(SQLiteDatabase db) {
-        String[] titles={"Push","Pull","Legs","Upper","Lower","Full body"};
-        String[] focus={"Chest · shoulders · triceps","Back · rear delts · biceps",
-                "Quads · hamstrings · calves","Balanced upper body","Lower body · glutes · core",
-                "Machine-based full body"};
-        String[][] names={
-                {"Machine chest press","Incline chest press","Pec deck","Machine shoulder press","Lateral raise machine","Triceps extension machine"},
-                {"Lat pulldown","Chest-supported row","Seated cable row","Reverse pec deck","Biceps curl machine","Preacher curl machine"},
-                {"Leg press","Leg extension","Seated leg curl","Hip abductor machine","Seated calf raise","Ab crunch machine"},
-                {"Incline chest press","Neutral-grip lat pulldown","Seated row machine","Shoulder press machine","Pec deck","Biceps curl machine"},
-                {"Hack squat machine","Glute drive machine","Leg extension","Lying leg curl","Hip abductor machine","Standing calf raise"},
-                {"Machine chest press","Neutral-grip lat pulldown","Leg press","Chest-supported row","Machine shoulder press","Back extension machine"}
-        };
-        int[][] targets={
-                {3,10,3,10,3,12,3,10,3,12,3,12},
-                {3,10,3,10,3,10,3,12,3,12,2,12},
-                {4,10,3,12,3,12,3,15,4,12,3,12},
-                {3,10,3,10,3,10,3,10,2,12,2,12},
-                {4,10,3,10,3,12,3,12,2,15,4,12},
-                {3,10,3,10,3,10,3,10,2,12,2,12}
+        String[] titles={"Push A","Pull A","Legs A","Push B","Pull B","Legs B"};
+        String[] focus={"Chest emphasis · shoulders · triceps","Back width · rear delts · biceps",
+                "Quads · calves · abs","Shoulder emphasis · upper chest · triceps",
+                "Back thickness · rear delts · biceps","Hamstrings · glutes · calves · abs"};
+        PlanEntry[][] routine={
+                {
+                        p("Flat Chest Press","Chest Press Machine",3,8,12),
+                        p("Incline Chest Press","Incline Press Machine",3,10,12),
+                        p("Chest Fly","Pec Deck Machine",2,12,15),
+                        p("Shoulder Press","Shoulder Press Machine",3,10,12),
+                        p("Lateral Raises","Lateral Raise Machine",3,12,15),
+                        p("Triceps Pushdown","Cable Machine",3,10,15),
+                        p("Overhead Triceps Extension","Cable Machine",2,12,15)
+                },
+                {
+                        p("Wide-Grip Lat Pulldown","Lat Pulldown Machine",3,10,12),
+                        p("Neutral-Grip Pulldown","Lat Pulldown Machine",3,10,12),
+                        p("Chest-Supported Row","Row Machine",3,10,12),
+                        p("Reverse Fly","Reverse Pec Deck",3,12,15),
+                        p("Biceps Curl","Biceps Curl Machine",3,10,12),
+                        p("Hammer Curl","Cable Rope Machine",2,12,15)
+                },
+                {
+                        p("Leg Press","Leg Press Machine",3,10,12),
+                        p("Leg Extension","Leg Extension Machine",3,12,15),
+                        p("Seated Leg Curl","Leg Curl Machine",3,10,12),
+                        p("Hip Abduction","Hip Abductor Machine",2,15,15),
+                        p("Calf Raises","Seated Calf Raise",3,12,15),
+                        p("Abdominal Crunch","Ab Crunch Machine",3,15,15),
+                        p("Rotary Torso (each side)","Torso Rotation Machine",2,12,12)
+                },
+                {
+                        p("Shoulder Press","Shoulder Press Machine",3,8,12),
+                        p("Lateral Raises","Lateral Raise Machine",4,12,15),
+                        p("Reverse Pec Deck","Rear Delt Machine",2,12,15),
+                        p("Incline Chest Press","Incline Press Machine",3,10,12),
+                        p("Pec Deck Fly","Chest Fly Machine",2,12,15),
+                        p("Triceps Pushdown","Cable Machine",3,10,12),
+                        p("Triceps Extension","Triceps Extension Machine",2,12,15)
+                },
+                {
+                        p("Close-Grip Lat Pulldown","Lat Pulldown Machine",3,10,12),
+                        p("Iso-Lateral Row","Row Machine",3,10,12),
+                        p("Seated Cable Row","Cable Row Machine",3,10,12),
+                        p("Straight-Arm Pulldown","Cable Machine",2,12,15),
+                        p("Reverse Pec Deck","Rear Delt Machine",2,12,15),
+                        p("Preacher Curl","Biceps Curl Machine",3,10,12),
+                        p("Cable Biceps Curl","Cable Machine",2,12,15)
+                },
+                {
+                        p("Lying Leg Curl","Leg Curl Machine",3,10,12),
+                        p("Leg Press (feet slightly higher)","Leg Press Machine",3,10,12),
+                        p("Leg Extension","Leg Extension Machine",2,12,15),
+                        p("Glute Kickback (each leg)","Glute Kickback Machine",3,12,12),
+                        p("Hip Adduction","Hip Adductor Machine",2,15,15),
+                        p("Standing Calf Raise","Calf Raise Machine",3,12,15),
+                        p("Abdominal Crunch","Ab Crunch Machine",3,15,15),
+                        p("Abdominal Flexion","Ab Crunch Machine",2,12,15)
+                }
         };
         db.beginTransaction();
         try {
+            db.delete("plan_exercises",null,null);
+            db.delete("plan_days",null,null);
             for(int d=1;d<=6;d++) {
                 ContentValues day=new ContentValues(); day.put("day_index",d); day.put("title",titles[d-1]); day.put("focus",focus[d-1]);
                 db.insert("plan_days",null,day);
-                for(int i=0;i<names[d-1].length;i++) {
-                    ContentValues move=new ContentValues(); move.put("day_index",d); move.put("name",names[d-1][i]);
-                    move.put("target_sets",targets[d-1][i*2]); move.put("target_reps",targets[d-1][i*2+1]); move.put("sort_order",i);
+                for(int i=0;i<routine[d-1].length;i++) {
+                    PlanEntry entry=routine[d-1][i];
+                    ContentValues move=new ContentValues(); move.put("day_index",d); move.put("name",entry.name);
+                    move.put("equipment",entry.equipment); move.put("target_sets",entry.sets);
+                    move.put("target_reps",entry.minReps); move.put("target_reps_max",entry.maxReps); move.put("sort_order",i);
                     db.insert("plan_exercises",null,move);
                 }
             }
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
+    }
+
+    private static PlanEntry p(String name,String equipment,int sets,int minReps,int maxReps) {
+        return new PlanEntry(name,equipment,sets,minReps,maxReps);
     }
 
     PlanDay getPlanDay(int dayIndex) {
@@ -86,9 +140,9 @@ final class GlowDb extends SQLiteOpenHelper {
             if(c.moveToFirst()) plan=new PlanDay(c.getInt(0),c.getString(1),c.getString(2));
         }
         if(plan==null) return null;
-        try(Cursor c=db.rawQuery("SELECT id,day_index,name,target_sets,target_reps,sort_order FROM plan_exercises WHERE day_index=? ORDER BY sort_order,id",
+        try(Cursor c=db.rawQuery("SELECT id,day_index,name,equipment,target_sets,target_reps,target_reps_max,sort_order FROM plan_exercises WHERE day_index=? ORDER BY sort_order,id",
                 new String[]{Integer.toString(dayIndex)})) {
-            while(c.moveToNext()) plan.moves.add(new PlanMove(c.getInt(0),c.getInt(1),c.getString(2),c.getInt(3),c.getInt(4),c.getInt(5)));
+            while(c.moveToNext()) plan.moves.add(new PlanMove(c.getInt(0),c.getInt(1),c.getString(2),c.getString(3),c.getInt(4),c.getInt(5),c.getInt(6),c.getInt(7)));
         }
         return plan;
     }
@@ -100,7 +154,7 @@ final class GlowDb extends SQLiteOpenHelper {
         int order=0;
         try(Cursor c=getReadableDatabase().rawQuery("SELECT COALESCE(MAX(sort_order),-1)+1 FROM plan_exercises WHERE day_index=?",
                 new String[]{Integer.toString(day)})){if(c.moveToFirst())order=c.getInt(0);}
-        ContentValues v=new ContentValues(); v.put("day_index",day); v.put("name",name); v.put("target_sets",sets); v.put("target_reps",reps); v.put("sort_order",order);
+        ContentValues v=new ContentValues(); v.put("day_index",day); v.put("name",name); v.put("equipment","Machine"); v.put("target_sets",sets); v.put("target_reps",reps); v.put("target_reps_max",reps); v.put("sort_order",order);
         getWritableDatabase().insert("plan_exercises",null,v);
     }
     void renamePlanMove(int id,String name) {
@@ -298,7 +352,7 @@ final class GlowDb extends SQLiteOpenHelper {
             JSONArray days=root.optJSONArray("planDays");
             if(days!=null)for(int i=0;i<days.length();i++){JSONObject r=days.getJSONObject(i);ContentValues v=new ContentValues();v.put("day_index",r.getInt("day_index"));v.put("title",r.getString("title"));v.put("focus",r.getString("focus"));db.insertWithOnConflict("plan_days",null,v,SQLiteDatabase.CONFLICT_REPLACE);}
             JSONArray moves=root.optJSONArray("planExercises");
-            if(moves!=null)for(int i=0;i<moves.length();i++){JSONObject r=moves.getJSONObject(i);int day=r.getInt("day_index");String name=r.getString("name");if(!exists(db,"SELECT id FROM plan_exercises WHERE day_index=? AND LOWER(name)=LOWER(?)",new String[]{Integer.toString(day),name})){ContentValues v=new ContentValues();v.put("day_index",day);v.put("name",name);v.put("target_sets",r.getInt("target_sets"));v.put("target_reps",r.getInt("target_reps"));v.put("sort_order",r.optInt("sort_order"));db.insert("plan_exercises",null,v);}}
+            if(moves!=null)for(int i=0;i<moves.length();i++){JSONObject r=moves.getJSONObject(i);int day=r.getInt("day_index");String name=r.getString("name");if(!exists(db,"SELECT id FROM plan_exercises WHERE day_index=? AND LOWER(name)=LOWER(?)",new String[]{Integer.toString(day),name})){int reps=r.getInt("target_reps");ContentValues v=new ContentValues();v.put("day_index",day);v.put("name",name);v.put("equipment",r.optString("equipment","Machine"));v.put("target_sets",r.getInt("target_sets"));v.put("target_reps",reps);v.put("target_reps_max",r.optInt("target_reps_max",reps));v.put("sort_order",r.optInt("sort_order"));db.insert("plan_exercises",null,v);}}
             JSONArray workouts=root.optJSONArray("workouts");
             if(workouts!=null)for(int i=0;i<workouts.length();i++){JSONObject r=workouts.getJSONObject(i);ContentValues v=new ContentValues();v.put("id",r.getString("id"));v.put("day_index",r.getInt("day_index"));v.put("title",r.getString("title"));v.put("started_at",r.getLong("started_at"));v.put("ended_at",r.optLong("ended_at"));db.insertWithOnConflict("workouts",null,v,SQLiteDatabase.CONFLICT_IGNORE);}
             Map<Integer,Integer> idMap=new HashMap<>(); JSONArray exercises=root.optJSONArray("workoutExercises");
@@ -327,8 +381,12 @@ final class GlowDb extends SQLiteOpenHelper {
         PlanDay(int dayIndex,String title,String focus){this.dayIndex=dayIndex;this.title=title;this.focus=focus;}
     }
     static final class PlanMove {
-        final int id,dayIndex,targetSets,targetReps,sortOrder; final String name;
-        PlanMove(int id,int dayIndex,String name,int targetSets,int targetReps,int sortOrder){this.id=id;this.dayIndex=dayIndex;this.name=name;this.targetSets=targetSets;this.targetReps=targetReps;this.sortOrder=sortOrder;}
+        final int id,dayIndex,targetSets,targetReps,targetRepsMax,sortOrder; final String name,equipment;
+        PlanMove(int id,int dayIndex,String name,String equipment,int targetSets,int targetReps,int targetRepsMax,int sortOrder){this.id=id;this.dayIndex=dayIndex;this.name=name;this.equipment=equipment;this.targetSets=targetSets;this.targetReps=targetReps;this.targetRepsMax=targetRepsMax;this.sortOrder=sortOrder;}
+    }
+    private static final class PlanEntry {
+        final String name,equipment; final int sets,minReps,maxReps;
+        PlanEntry(String name,String equipment,int sets,int minReps,int maxReps){this.name=name;this.equipment=equipment;this.sets=sets;this.minReps=minReps;this.maxReps=maxReps;}
     }
     static final class Workout {
         final String id,title; final int dayIndex; final long startedAt,endedAt;

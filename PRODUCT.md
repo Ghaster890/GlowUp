@@ -30,7 +30,7 @@ The user checks today's session before the gym, logs sets between exercises, and
 
 - Android application with an installable APK.
 - Workout history, set details, hydration entries, preferences, and plan data stored locally.
-- Six training days per week, with a machine-only plan preloaded and editable. The precise exercise split was not supplied, so the initial split is an editable default.
+- Six machine-only training days per week using the user's Push A, Pull A, Legs A, Push B, Pull B, Legs B routine. Each exercise stores its machine, set count, and rep range; Sunday is the rest day.
 - Daily gym reminder 30 minutes before the selected session time (19:00 by default).
 - On-device step counter with a configurable 10,000-step daily goal, daily history, previous-week navigation, and weekly totals, averages, goal days, and best day. Background tracking uses the Android step sensor and a persistent notification; manual entries work when a device has no compatible sensor.
 - Hydration reminders every 60 minutes during active hours, with default quiet hours from 22:00 to 08:00 and a test notification in Settings; interval, quiet hours, and 5,000 ml target can be changed.
@@ -44,11 +44,11 @@ The user checks today's session before the gym, logs sets between exercises, and
 - Product name: GlowUp.
 - Tagline: BUILD YOUR BEST SELF.
 - Dark theme with neon green as the accent.
-- Six-day machine-only training schedule, a 19:00 default gym session with an 18:30 daily reminder, 60-minute water reminders, and a 5,000 ml daily hydration goal.
+- Six-day machine-only PPL A/B training schedule, a 19:00 default gym session with an 18:30 daily reminder, 60-minute water reminders, and a 5,000 ml daily hydration goal.
 
 ## Evidence on Hand
 
-The app name, tagline, theme, schedule, reminders, goal, and core requirements come from the user's specification and linked chat. No existing workout history or exact machine exercise split was provided; the app must not present fabricated progress as real user data.
+The app name, tagline, theme, training split, reminders, goals, and core requirements come from the user's specification and linked chat. The app must not present fabricated workout history or progress as real user data.
 
 ## Product Principles
 
