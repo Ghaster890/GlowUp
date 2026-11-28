@@ -5,6 +5,10 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.TimePickerDialog;
 import android.content.Context;
+import android.content.BroadcastReceiver;
+import android.content.IntentFilter;
+import android.hardware.Sensor;
+import android.hardware.SensorManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -61,6 +65,18 @@ public final class MainActivity extends Activity {
     private FrameLayout contentHost;
     private int tab = HOME, planDay;
     private String activeSessionId;
+    private int stepWeekOffset;
+    private boolean stepReceiverRegistered, stepPermissionPending;
+    private TextView stepCountView, stepGoalView, stepStatusView, stepWeekRangeView, stepWeekStatsView;
+    private Button stepPrimaryButton, stepManualButton, stepWeekNextButton;
+    private StepMeterView stepMeterView;
+    private StepWeekChartView stepWeekChartView;
+    private final BroadcastReceiver stepUpdates = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            refreshStepSummary();
+            refreshStepWeek();
+        }
+    };
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     @Override public void onCreate(Bundle state) {
@@ -94,7 +110,42 @@ public final class MainActivity extends Activity {
         handler.postDelayed(this::requestNotificationPermissionIfNeeded, 700);
     }
 
+    @Override protected void onStart() {
+        super.onStart();
+        IntentFilter filter = new IntentFilter(StepTrackingService.ACTION_STEPS_UPDATED);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(stepUpdates, filter, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(stepUpdates, filter);
+        stepReceiverRegistered = true;
+        if (prefs.getBoolean("steps_enabled", false)) {
+            if (hasStepSensor() && hasStepPermission()) {
+                try { startStepTrackingService(); }
+                catch (RuntimeException e) { prefs.edit().putBoolean("steps_enabled", false).apply(); }
+            } else prefs.edit().putBoolean("steps_enabled", false).apply();
+        }
+        refreshStepSummary();
+        refreshStepWeek();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        ReminderScheduler.scheduleAll(this, prefs);
+        if (stepPermissionPending && hasStepPermission()) enableStepTracking();
+        refreshStepSummary();
+        refreshStepWeek();
+    }
+
+    @Override protected void onStop() {
+        if (stepReceiverRegistered) {
+            unregisterReceiver(stepUpdates);
+            stepReceiverRegistered = false;
+        }
+        super.onStop();
+    }
+
     private void rebuild() {
+        stepCountView = null; stepGoalView = null; stepStatusView = null; stepPrimaryButton = null;
+        stepManualButton = null; stepMeterView = null; stepWeekRangeView = null; stepWeekStatsView = null;
+        stepWeekChartView = null; stepWeekNextButton = null;
         shell.removeAllViews();
         shell.addView(buildTopBar(), new LinearLayout.LayoutParams(-1, dp(68)));
         contentHost = new FrameLayout(this);
@@ -247,6 +298,7 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams sessionLp = lp(-1, -2); sessionLp.topMargin = dp(18);
         page.addView(session, sessionLp);
 
+        renderStepCard(page);
         addSectionHeading(page, "Water", "5,000 ml daily goal");
         int drank = db.getTodayWater();
         LinearLayout amountLine = row(); amountLine.setGravity(Gravity.BOTTOM);
@@ -270,7 +322,7 @@ public final class MainActivity extends Activity {
         custom.setOnClickListener(v -> promptWater());
         page.addView(quick);
         TextView reminder = tx("Reminder every " + prefs.getInt("water_interval", 60)
-                + " min  ·  " + waterWindowLabel(), 11, MUTED, false);
+                + " min  ·  active " + waterActiveHoursLabel(), 11, MUTED, false);
         LinearLayout.LayoutParams remLp = lp(-1, -2); remLp.topMargin = dp(9); page.addView(reminder, remLp);
 
         addSectionHeading(page, "This week", "Six training days");
@@ -430,10 +482,192 @@ public final class MainActivity extends Activity {
         return line;
     }
 
+    private void renderStepCard(LinearLayout page) {
+        LinearLayout steps=card(); steps.setPadding(dp(16),dp(14),dp(16),dp(13));
+        LinearLayout title=row(); title.setGravity(Gravity.CENTER_VERTICAL);
+        title.addView(tx("Today's steps",17,WHITE,true),new LinearLayout.LayoutParams(0,-2,1));
+        stepGoalView=tx(formatNumber(stepGoal())+" daily goal",11,GREEN,true); title.addView(stepGoalView); steps.addView(title);
+        LinearLayout total=row(); total.setGravity(Gravity.BOTTOM);
+        stepCountView=tx(formatNumber(db.getTodayStepCount()),34,WHITE,true); total.addView(stepCountView);
+        TextView unit=tx(" steps",12,MUTED,false); unit.setPadding(0,0,0,dp(6)); total.addView(unit);
+        LinearLayout.LayoutParams totalLp=lp(-1,-2); totalLp.topMargin=dp(3); steps.addView(total,totalLp);
+        stepMeterView=new StepMeterView(this);
+        LinearLayout.LayoutParams meterLp=lp(-1,dp(8)); meterLp.topMargin=dp(9); steps.addView(stepMeterView,meterLp);
+        stepStatusView=tx("",11,MUTED,false);
+        LinearLayout.LayoutParams statusLp=lp(-1,-2); statusLp.topMargin=dp(7); steps.addView(stepStatusView,statusLp);
+        LinearLayout actions=row(); actions.setGravity(Gravity.CENTER_VERTICAL);
+        stepPrimaryButton=button("",LIME,BG,12,true);
+        LinearLayout.LayoutParams primaryLp=new LinearLayout.LayoutParams(0,dp(48),1);
+        primaryLp.topMargin=dp(10); primaryLp.rightMargin=dp(7); actions.addView(stepPrimaryButton,primaryLp);
+        stepPrimaryButton.setOnClickListener(v->onStepPrimaryAction());
+        stepManualButton=button("Add steps",SURFACE_2,WHITE,12,false);
+        LinearLayout.LayoutParams manualLp=new LinearLayout.LayoutParams(0,dp(48),1);
+        manualLp.topMargin=dp(10); actions.addView(stepManualButton,manualLp);
+        stepManualButton.setOnClickListener(v->promptManualSteps());
+        steps.addView(actions);
+        LinearLayout.LayoutParams cardLp=lp(-1,-2); cardLp.topMargin=dp(16); page.addView(steps,cardLp);
+        refreshStepSummary();
+    }
+
+    private void renderStepAnalysis(LinearLayout page) {
+        addSectionHeading(page,"Steps","Daily totals and goal progress");
+        LinearLayout box=card(); box.setPadding(dp(14),dp(10),dp(14),dp(13));
+        LinearLayout nav=row(); nav.setGravity(Gravity.CENTER_VERTICAL);
+        Button previous=button("Previous",SURFACE_2,WHITE,10,true);
+        LinearLayout.LayoutParams navLp=new LinearLayout.LayoutParams(dp(80),dp(48));
+        nav.addView(previous,navLp); previous.setOnClickListener(v->{stepWeekOffset--;rebuild();});
+        stepWeekRangeView=tx("",12,WHITE,true); stepWeekRangeView.setGravity(Gravity.CENTER);
+        nav.addView(stepWeekRangeView,new LinearLayout.LayoutParams(0,-2,1));
+        stepWeekNextButton=button("Next",SURFACE_2,WHITE,10,true); nav.addView(stepWeekNextButton,navLp);
+        stepWeekNextButton.setOnClickListener(v->{if(stepWeekOffset<0){stepWeekOffset++;rebuild();}});
+        box.addView(nav);
+        TextView legend=tx("Bars show each day. The line marks your goal.",11,MUTED,false);
+        LinearLayout.LayoutParams legendLp=lp(-1,-2); legendLp.topMargin=dp(3); box.addView(legend,legendLp);
+        stepWeekChartView=new StepWeekChartView(this);
+        LinearLayout.LayoutParams chartLp=lp(-1,dp(190)); chartLp.topMargin=dp(5); box.addView(stepWeekChartView,chartLp);
+        stepWeekStatsView=tx("",12,WHITE,false);
+        LinearLayout.LayoutParams statsLp=lp(-1,-2); statsLp.topMargin=dp(4); box.addView(stepWeekStatsView,statsLp);
+        LinearLayout.LayoutParams boxLp=lp(-1,-2); boxLp.topMargin=dp(4); page.addView(box,boxLp);
+        refreshStepWeek();
+    }
+
+    private void refreshStepSummary() {
+        if(stepCountView==null)return;
+        int count=db.getTodayStepCount(),goal=stepGoal();
+        boolean sensor=hasStepSensor(),enabled=prefs.getBoolean("steps_enabled",false);
+        stepCountView.setText(formatNumber(count)); stepGoalView.setText(formatNumber(goal)+" daily goal");
+        stepMeterView.setProgress((float)count/Math.max(1,goal));
+        if(!sensor)stepStatusView.setText("No step counter sensor found. Manual entries are available.");
+        else if(!hasStepPermission())stepStatusView.setText("Allow physical activity access to count steps.");
+        else if(enabled)stepStatusView.setText("Counting in the background. Saved on this phone.");
+        else stepStatusView.setText(count>=goal?"Daily goal reached.":formatNumber(Math.max(0,goal-count))+" steps to your goal.");
+        stepPrimaryButton.setText(!sensor?"Add steps manually":enabled?"Weekly analysis":"Enable step counting");
+        stepPrimaryButton.setTextColor(!sensor||enabled?WHITE:BG);
+        stepPrimaryButton.setBackground(shape(!sensor||enabled?SURFACE_2:LIME,!sensor||enabled?SURFACE_2:LIME,13,false));
+        stepManualButton.setVisibility(sensor?View.VISIBLE:View.GONE);
+    }
+
+    private void refreshStepWeek() {
+        if(stepWeekChartView==null)return;
+        Calendar start=stepWeekStart(); int[] values=db.getStepWeek(start.getTimeInMillis());
+        stepWeekChartView.setData(values,stepGoal(),start,stepWeekOffset==0?currentWeekDayIndex():-1);
+        Calendar end=(Calendar)start.clone(); end.add(Calendar.DAY_OF_YEAR,6);
+        SimpleDateFormat date=new SimpleDateFormat("d MMM",Locale.getDefault());
+        String range=date.format(start.getTime())+" to "+date.format(end.getTime());
+        if(start.get(Calendar.YEAR)!=end.get(Calendar.YEAR))range=date.format(start.getTime())+" to "+new SimpleDateFormat("d MMM yyyy",Locale.getDefault()).format(end.getTime());
+        stepWeekRangeView.setText(range); stepWeekNextButton.setEnabled(stepWeekOffset<0);
+        stepWeekNextButton.setAlpha(stepWeekOffset<0?1f:0.45f);
+        int days=stepWeekOffset==0?currentWeekDayIndex()+1:7,total=0,best=0,goals=0,bestIndex=0;
+        for(int i=0;i<values.length;i++){if(i<days){total+=values[i];if(values[i]>=stepGoal())goals++;}
+            if(values[i]>best){best=values[i];bestIndex=i;}}
+        String summary="Total "+formatNumber(total)+" steps | Average "+formatNumber(days==0?0:total/days)+" per day\nGoal met "+goals+" of "+days+" days";
+        if(best>0){Calendar bestDay=(Calendar)start.clone();bestDay.add(Calendar.DAY_OF_YEAR,bestIndex);
+            summary+=" | Best "+new SimpleDateFormat("EEE",Locale.getDefault()).format(bestDay.getTime())+" ("+formatNumber(best)+")";}
+        stepWeekStatsView.setText(summary);
+    }
+
+    private Calendar stepWeekStart() {
+        Calendar start=Calendar.getInstance(); start.set(Calendar.HOUR_OF_DAY,0); start.set(Calendar.MINUTE,0);
+        start.set(Calendar.SECOND,0); start.set(Calendar.MILLISECOND,0);
+        int back=(start.get(Calendar.DAY_OF_WEEK)-start.getFirstDayOfWeek()+7)%7;
+        start.add(Calendar.DAY_OF_YEAR,-back+stepWeekOffset*7); return start;
+    }
+
+    private int currentWeekDayIndex() {
+        Calendar today=Calendar.getInstance();
+        return (today.get(Calendar.DAY_OF_WEEK)-today.getFirstDayOfWeek()+7)%7;
+    }
+
+    private void onStepPrimaryAction() {
+        if(!hasStepSensor()){promptManualSteps();return;}
+        if(prefs.getBoolean("steps_enabled",false)){tab=PROGRESS;rebuild();}
+        else requestStepTracking();
+    }
+
+    private void requestStepTracking() {
+        if(!hasStepSensor()){showMessage("This phone does not have a step counter sensor. You can add steps manually.");rebuild();return;}
+        if(hasStepPermission()){enableStepTracking();return;}
+        String permission=Manifest.permission.ACTIVITY_RECOGNITION;
+        if(prefs.getBoolean("step_permission_asked",false)&&!shouldShowRequestPermissionRationale(permission)){
+            stepPermissionPending=true;
+            try{startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())));}
+            catch(Exception e){showMessage("Allow physical activity access in Android Settings.");}
+            return;
+        }
+        stepPermissionPending=true; prefs.edit().putBoolean("step_permission_asked",true).apply();
+        requestPermissions(new String[]{permission},44);
+    }
+
+    private void enableStepTracking() {
+        stepPermissionPending=false;
+        if(!hasStepSensor()||!hasStepPermission()){rebuild();return;}
+        prefs.edit().putBoolean("steps_enabled",true).apply();
+        try{startStepTrackingService();showMessage("Step tracking enabled. The sensor can take a few seconds to update.");}
+        catch(RuntimeException e){prefs.edit().putBoolean("steps_enabled",false).apply();showMessage("Step tracking could not start. Try again from Settings.");}
+        rebuild();
+    }
+
+    private void startStepTrackingService() {
+        Intent service=new Intent(this,StepTrackingService.class);
+        if(Build.VERSION.SDK_INT>=26)startForegroundService(service);else startService(service);
+    }
+
+    private void pauseStepTracking() {
+        prefs.edit().putBoolean("steps_enabled",false).apply();
+        stopService(new Intent(this,StepTrackingService.class)); showMessage("Step tracking paused."); rebuild();
+    }
+
+    private boolean hasStepPermission() {
+        return Build.VERSION.SDK_INT<29||checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION)==PackageManager.PERMISSION_GRANTED;
+    }
+
+    private boolean hasStepSensor() {
+        SensorManager manager=getSystemService(SensorManager.class);
+        return manager!=null&&manager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)!=null;
+    }
+
+    private void promptManualSteps() {
+        EditText input=field("","Steps to add",InputType.TYPE_CLASS_NUMBER);
+        new AlertDialog.Builder(this).setTitle("Add steps for today").setView(input)
+                .setMessage("Manual entries are added to the step total saved on this phone.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Add",(d,w)->{
+                    int amount=parseInt(input.getText().toString());
+                    if(amount<1||amount>100000){showMessage("Enter a number from 1 to 100,000.");return;}
+                    db.addManualSteps(GlowDb.stepDateKey(System.currentTimeMillis()),amount);
+                    rebuild();showMessage(formatNumber(amount)+" steps added.");
+                }).show();
+    }
+
+    private View stepTrackingSwitchRow() {
+        LinearLayout row=row(); row.setGravity(Gravity.CENTER_VERTICAL); row.setPadding(0,dp(9),0,dp(9));
+        LinearLayout labels=column(); labels.addView(tx("Automatic step tracking",14,WHITE,true));
+        String subtitle=!hasStepSensor()?"No compatible step counter sensor detected":"Pinned notification keeps the count visible while tracking is on";
+        labels.addView(tx(subtitle,11,MUTED,false)); row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+        Switch toggle=new Switch(this); toggle.setChecked(prefs.getBoolean("steps_enabled",false)); toggle.setEnabled(hasStepSensor());
+        if(Build.VERSION.SDK_INT>=21){toggle.setThumbTintList(ColorStateList.valueOf(toggle.isChecked()?LIME:MUTED));toggle.setTrackTintList(ColorStateList.valueOf(toggle.isChecked()?0x6679A83D:0x66505A52));}
+        toggle.setOnCheckedChangeListener((button,checked)->{if(checked)requestStepTracking();else pauseStepTracking();});
+        row.addView(toggle); return row;
+    }
+
+    private void chooseStepGoal() {
+        EditText input=field(Integer.toString(stepGoal()),"Daily step goal",InputType.TYPE_CLASS_NUMBER);
+        new AlertDialog.Builder(this).setTitle("Daily step goal").setView(input)
+                .setNegativeButton("Cancel",null).setPositiveButton("Save",(d,w)->{
+                    int value=parseInt(input.getText().toString());
+                    if(value<1000||value>50000){showMessage("Choose a goal from 1,000 to 50,000 steps.");return;}
+                    prefs.edit().putInt("step_goal",value).apply();
+                    if(prefs.getBoolean("steps_enabled",false))startService(new Intent(this,StepTrackingService.class).setAction(StepTrackingService.ACTION_REFRESH));
+                    rebuild();
+                }).show();
+    }
+
+    private int stepGoal() { return prefs.getInt("step_goal",10000); }
+
     private void renderProgress(LinearLayout page) {
         page.addView(tx("Progress", 27, WHITE, true));
-        TextView intro = tx("Your records grow from the workouts you log.", 13, MUTED, false);
+        TextView intro = tx("Review weekly steps and the training records you build.", 13, MUTED, false);
         LinearLayout.LayoutParams introLp = lp(-1, -2); introLp.topMargin = dp(5); page.addView(intro, introLp);
+        renderStepAnalysis(page);
         List<GlowDb.WorkoutSummary> workouts = db.getRecentWorkouts(50);
         if (workouts.isEmpty()) {
             LinearLayout empty = column(); empty.setGravity(Gravity.CENTER);
@@ -476,14 +710,16 @@ public final class MainActivity extends Activity {
         page.addView(tx("Settings", 27, WHITE, true));
         TextView intro = tx("Your plan and records stay on this phone.", 13, MUTED, false);
         LinearLayout.LayoutParams introLp = lp(-1, -2); introLp.topMargin = dp(5); page.addView(intro, introLp);
-        addSectionHeading(page, "Reminders", "Choose when GlowUp nudges you");
-        page.addView(switchRow("Gym reminder", "Daily at " + gymTimeLabel(), "gym_enabled"));
-        page.addView(settingAction("Gym time", gymTimeLabel(), "clock", () -> chooseTime(true)));
+        addSectionHeading(page, "Reminders", "Set the alerts that fit your day");
+        page.addView(switchRow("Gym reminder", "Daily, alert at " + gymReminderTimeLabel(), "gym_enabled"));
+        page.addView(settingAction("Gym session time", gymTimeLabel(), "clock", () -> chooseTime(true)));
         page.addView(divider());
-        page.addView(switchRow("Water reminders", "Every " + prefs.getInt("water_interval", 60) + " minutes", "water_enabled"));
+        page.addView(switchRow("Water reminders", "Every " + prefs.getInt("water_interval", 60)
+                + " min; active " + waterActiveHoursLabel(), "water_enabled"));
         page.addView(settingAction("Reminder interval", prefs.getInt("water_interval", 60) + " minutes",
                 "clock", this::chooseInterval));
-        page.addView(settingAction("Quiet hours", waterWindowLabel(), "clock", this::chooseWaterWindow));
+        page.addView(settingAction("Quiet hours", quietHoursLabel(), "clock", this::chooseWaterWindow));
+        page.addView(settingAction("Send water test", "Check notification delivery now", "water", this::sendWaterTest));
         page.addView(settingAction("Notification access", notificationStatus(), "check",
                 this::manageNotificationAccess));
         page.addView(settingAction("Exact alarm access", exactAlarmStatus(), "settings", this::requestExactAlarmAccess));
@@ -491,6 +727,11 @@ public final class MainActivity extends Activity {
         page.addView(settingAction("Daily water goal", formatNumber(goalMl()) + " ml", "water", this::chooseGoal));
         page.addView(settingAction("Weight units", unitSuffix().trim().toUpperCase(Locale.ROOT),
                 "progress", this::toggleUnits));
+        addSectionHeading(page, "Steps", "Daily target and background tracking");
+        page.addView(settingAction("Daily step goal", formatNumber(stepGoal()) + " steps", "progress", this::chooseStepGoal));
+        page.addView(stepTrackingSwitchRow());
+        page.addView(settingAction("Step counter notification", stepNotificationStatus(), "check",
+                this::manageStepNotificationAccess));
         addSectionHeading(page, "Your data", "Export or restore a local backup");
         Button export = button("Export backup JSON", LIME, BG, 14, true);
         LinearLayout.LayoutParams exportLp = lp(-1, dp(50)); exportLp.topMargin = dp(4);
@@ -520,6 +761,10 @@ public final class MainActivity extends Activity {
             ReminderScheduler.scheduleAll(this, prefs);
             showMessage(checked ? title + " enabled" : title + " paused");
             rebuild();
+            if (checked && Build.VERSION.SDK_INT >= 31
+                    && !getSystemService(android.app.AlarmManager.class).canScheduleExactAlarms()) {
+                requestExactAlarmAccess();
+            }
         });
         row.addView(toggle); return row;
     }
@@ -737,13 +982,13 @@ public final class MainActivity extends Activity {
     }
 
     private void chooseWaterWindow() {
-        String[] options = {"Change start time", "Change end time"};
+        String[] options = {"Quiet hours start", "Quiet hours end"};
         new AlertDialog.Builder(this).setTitle("Quiet hours").setItems(options,
                 (d, which) -> chooseWaterTime(which == 0)).show();
     }
 
     private void chooseWaterTime(boolean start) {
-        int hour = prefs.getInt(start ? "water_start_hour" : "water_end_hour", start ? 8 : 22);
+        int hour = prefs.getInt(start ? "water_start_hour" : "water_end_hour", start ? 22 : 8);
         int minute = prefs.getInt(start ? "water_start_minute" : "water_end_minute", 0);
         new TimePickerDialog(this, (picker, h, m) -> {
             if (start) prefs.edit().putInt("water_start_hour", h).putInt("water_start_minute", m).apply();
@@ -766,24 +1011,78 @@ public final class MainActivity extends Activity {
     }
 
     private void manageNotificationAccess() {
-        if (Build.VERSION.SDK_INT < 33
-                || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
-            showMessage("Notifications are enabled.");
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            if (!prefs.getBoolean("notification_prompted", false)
+                    || shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
+                prefs.edit().putBoolean("notification_prompted", true).apply();
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATION_REQUEST);
+            } else openAppNotificationSettings();
             return;
         }
-        if (!prefs.getBoolean("notification_prompted", false)
-                || shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
-            prefs.edit().putBoolean("notification_prompted", true).apply();
-            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATION_REQUEST);
+        openNotificationChannelSettings(ReminderScheduler.CHANNEL_WATER);
+    }
+
+    private void manageStepNotificationAccess() {
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            manageNotificationAccess();
             return;
         }
+        openNotificationChannelSettings("step_tracking");
+    }
+
+    private void openNotificationChannelSettings(String channelId) {
+        Intent settings;
+        if (Build.VERSION.SDK_INT >= 26) {
+            settings = new Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS);
+            settings.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName());
+            settings.putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, channelId);
+        } else {
+            settings = new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+            settings.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName());
+        }
+        try { startActivity(settings); }
+        catch (Exception e) { showMessage("Open Android notification settings for GlowUp."); }
+    }
+
+    private void openAppNotificationSettings() {
         Intent settings = new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS);
         settings.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName());
-        startActivity(settings);
+        try { startActivity(settings); }
+        catch (Exception e) { showMessage("Open Android notification settings for GlowUp."); }
+    }
+
+    private void sendWaterTest() {
+        if (!notificationChannelEnabled(ReminderScheduler.CHANNEL_WATER)) {
+            showMessage("Enable GlowUp and water notifications, then send the test again.");
+            manageNotificationAccess();
+            return;
+        }
+        ReminderReceiver.sendTestWater(this);
+        showMessage("Water reminder test sent.");
+    }
+
+    private boolean notificationChannelEnabled(String channelId) {
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false;
+        android.app.NotificationManager manager = getSystemService(android.app.NotificationManager.class);
+        if (manager == null || !manager.areNotificationsEnabled()) return false;
+        if (Build.VERSION.SDK_INT >= 26) {
+            android.app.NotificationChannel channel = manager.getNotificationChannel(channelId);
+            return channel != null && channel.getImportance() != android.app.NotificationManager.IMPORTANCE_NONE;
+        }
+        return true;
     }
 
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(request, permissions, results);
+        if (request == 44) {
+            stepPermissionPending=false;
+            if(results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED)enableStepTracking();
+            else{showMessage("Allow physical activity access to count steps automatically.");rebuild();}
+            return;
+        }
         if (request == NOTIFICATION_REQUEST) { ReminderScheduler.scheduleAll(this, prefs); rebuild(); }
     }
 
@@ -809,7 +1108,11 @@ public final class MainActivity extends Activity {
             return prefs.getBoolean("notification_prompted", false)
                     ? "Tap to enable in Android Settings" : "Allow notifications";
         }
-        return "Enabled";
+        return notificationChannelEnabled(ReminderScheduler.CHANNEL_WATER) ? "Enabled" : "Enable water notifications";
+    }
+
+    private String stepNotificationStatus() {
+        return notificationChannelEnabled("step_tracking") ? "Pinned while tracking is on" : "Enable step notifications";
     }
 
     private void exportBackup() {
@@ -911,10 +1214,22 @@ public final class MainActivity extends Activity {
     private String gymTimeLabel() {
         return String.format(Locale.getDefault(), "%02d:%02d", prefs.getInt("gym_hour", 19), prefs.getInt("gym_minute", 0));
     }
-    private String waterWindowLabel() {
+    private String gymReminderTimeLabel() {
+        Calendar reminder = Calendar.getInstance();
+        reminder.set(Calendar.HOUR_OF_DAY, prefs.getInt("gym_hour", 19));
+        reminder.set(Calendar.MINUTE, prefs.getInt("gym_minute", 0));
+        reminder.add(Calendar.MINUTE, -30);
+        return String.format(Locale.getDefault(), "%02d:%02d", reminder.get(Calendar.HOUR_OF_DAY), reminder.get(Calendar.MINUTE));
+    }
+    private String quietHoursLabel() {
         return String.format(Locale.getDefault(), "%02d:%02d–%02d:%02d",
-                prefs.getInt("water_start_hour", 8), prefs.getInt("water_start_minute", 0),
-                prefs.getInt("water_end_hour", 22), prefs.getInt("water_end_minute", 0));
+                prefs.getInt("water_start_hour", 22), prefs.getInt("water_start_minute", 0),
+                prefs.getInt("water_end_hour", 8), prefs.getInt("water_end_minute", 0));
+    }
+    private String waterActiveHoursLabel() {
+        return String.format(Locale.getDefault(), "%02d:%02d–%02d:%02d",
+                prefs.getInt("water_end_hour", 8), prefs.getInt("water_end_minute", 0),
+                prefs.getInt("water_start_hour", 22), prefs.getInt("water_start_minute", 0));
     }
     private String formatNumber(int value) { return String.format(Locale.getDefault(), "%,d", value); }
     private int todayPlanDay() {
@@ -956,6 +1271,56 @@ public final class MainActivity extends Activity {
             paint.setColor(LIME); float end = Math.max(h, w * Math.max(0, Math.min(1, value)));
             c.drawRoundRect(0, 0, end, h, h / 2, h / 2, paint);
         }
+    }
+
+    private static final class StepMeterView extends View {
+        private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private float progress;
+        StepMeterView(Context context){super(context);}
+        void setProgress(float value){progress=Math.max(0f,Math.min(1f,value));invalidate();}
+        @Override protected void onDraw(Canvas c){
+            super.onDraw(c);float h=getHeight(),w=getWidth();
+            paint.setColor(SURFACE_2);c.drawRoundRect(0,0,w,h,h/2,h/2,paint);
+            paint.setColor(LIME);float end=Math.max(h,w*progress);c.drawRoundRect(0,0,end,h,h/2,h/2,paint);
+        }
+    }
+
+    private static final class StepWeekChartView extends View {
+        private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private int[] values=new int[7]; private int goal=10000,todayIndex=-1;
+        private final String[] dayLabels=new String[7],dateLabels=new String[7];
+        StepWeekChartView(Context context){super(context);setContentDescription("Weekly step count chart");}
+        void setData(int[] data,int target,Calendar weekStart,int today){
+            values=data.clone();goal=Math.max(1,target);todayIndex=today;Calendar day=(Calendar)weekStart.clone();
+            java.text.SimpleDateFormat weekday=new java.text.SimpleDateFormat("EE",Locale.getDefault());
+            StringBuilder description=new StringBuilder("Weekly step chart. ");
+            for(int i=0;i<7;i++){dayLabels[i]=weekday.format(day.getTime());dateLabels[i]=Integer.toString(day.get(Calendar.DAY_OF_MONTH));
+                if(i>0)description.append("; ");description.append(dayLabels[i]).append(": ").append(values[i]).append(" steps");day.add(Calendar.DAY_OF_YEAR,1);}
+            setContentDescription(description.toString());invalidate();
+        }
+        @Override protected void onDraw(Canvas c){
+            super.onDraw(c);float d=getResources().getDisplayMetrics().density,width=getWidth(),height=getHeight();
+            float left=5*d,right=width-5*d,top=19*d,bottom=height-38*d,chartHeight=Math.max(1,bottom-top);
+            int max=goal;for(int value:values)max=Math.max(max,value);float scale=Math.max(goal*1.08f,max*1.12f);
+            paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(d);paint.setColor(LINE);
+            for(int i=0;i<=3;i++)c.drawLine(left,top+chartHeight*i/3f,right,top+chartHeight*i/3f,paint);
+            paint.setColor(GREEN);paint.setStrokeWidth(1.5f*d);paint.setPathEffect(new android.graphics.DashPathEffect(new float[]{4*d,4*d},0));
+            c.drawLine(left,bottom-chartHeight*goal/scale,right,bottom-chartHeight*goal/scale,paint);paint.setPathEffect(null);paint.setStyle(Paint.Style.FILL);
+            float gap=8*d,barWidth=(right-left-gap*6)/7f;
+            for(int i=0;i<7;i++){
+                float x=left+i*(barWidth+gap),barHeight=chartHeight*values[i]/scale,y=bottom-barHeight;
+                paint.setColor(values[i]<=0?SURFACE_2:(values[i]>=goal?GREEN:LIME));
+                c.drawRoundRect(new RectF(x,Math.min(y,bottom-3*d),x+barWidth,bottom),4*d,4*d,paint);
+                if(i==todayIndex){paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(1.2f*d);paint.setColor(WHITE);
+                    c.drawRoundRect(new RectF(x-d,top-2*d,x+barWidth+d,bottom+d),5*d,5*d,paint);paint.setStyle(Paint.Style.FILL);}
+                if(values[i]>0){paint.setColor(WHITE);paint.setTextSize(8*d);paint.setTypeface(Typeface.create("sans-serif",Typeface.BOLD));paint.setTextAlign(Paint.Align.CENTER);
+                    c.drawText(compact(values[i]),x+barWidth/2,Math.max(top+9*d,y-4*d),paint);}
+                paint.setColor(MUTED);paint.setTextSize(9*d);paint.setTypeface(Typeface.create("sans-serif",Typeface.NORMAL));paint.setTextAlign(Paint.Align.CENTER);
+                c.drawText(dayLabels[i],x+barWidth/2,height-18*d,paint);c.drawText(dateLabels[i],x+barWidth/2,height-4*d,paint);
+            }
+        }
+        private String compact(int value){if(value>=1000000)return(value/1000000)+"m";if(value>=10000)return(value/1000)+"k";
+            if(value>=1000)return(value/1000)+"."+((value%1000)/100)+"k";return Integer.toString(value);}
     }
 
     private static final class VolumeChartView extends View {

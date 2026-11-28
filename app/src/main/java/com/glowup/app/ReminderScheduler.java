@@ -19,10 +19,30 @@ final class ReminderScheduler {
     static final String CHANNEL_WATER = "glowup_water";
     private static final int GYM_ID = 19001;
     private static final int WATER_ID = 60001;
+    private static final int REMINDER_RULES_VERSION = 2;
 
     private ReminderScheduler() { }
 
+    static void migrateSettings(SharedPreferences prefs) {
+        if (prefs.getInt("reminder_rules_version", 0) >= REMINDER_RULES_VERSION) return;
+        SharedPreferences.Editor edit = prefs.edit();
+        boolean hasQuietStart = prefs.contains("water_start_hour") || prefs.contains("water_start_minute");
+        boolean hasQuietEnd = prefs.contains("water_end_hour") || prefs.contains("water_end_minute");
+        if (!hasQuietStart) edit.putInt("water_start_hour", 22).putInt("water_start_minute", 0);
+        else {
+            if (!prefs.contains("water_start_hour")) edit.putInt("water_start_hour", 22);
+            if (!prefs.contains("water_start_minute")) edit.putInt("water_start_minute", 0);
+        }
+        if (!hasQuietEnd) edit.putInt("water_end_hour", 8).putInt("water_end_minute", 0);
+        else {
+            if (!prefs.contains("water_end_hour")) edit.putInt("water_end_hour", 8);
+            if (!prefs.contains("water_end_minute")) edit.putInt("water_end_minute", 0);
+        }
+        edit.putInt("reminder_rules_version", REMINDER_RULES_VERSION).apply();
+    }
+
     static void scheduleAll(Context context, SharedPreferences prefs) {
+        migrateSettings(prefs);
         createChannels(context);
         if (prefs.getBoolean("gym_enabled", true)) scheduleGym(context, prefs);
         else cancel(context, GYM_ID, ACTION_GYM);
@@ -36,48 +56,58 @@ final class ReminderScheduler {
     }
 
     private static void scheduleGym(Context context, SharedPreferences prefs) {
-        Calendar next = Calendar.getInstance();
+        Calendar now = Calendar.getInstance();
+        Calendar next = (Calendar) now.clone();
         next.set(Calendar.HOUR_OF_DAY, prefs.getInt("gym_hour", 19));
         next.set(Calendar.MINUTE, prefs.getInt("gym_minute", 0));
         next.set(Calendar.SECOND, 0);
         next.set(Calendar.MILLISECOND, 0);
-        if (next.getTimeInMillis() <= System.currentTimeMillis()) next.add(Calendar.DAY_OF_YEAR, 1);
+        next.add(Calendar.MINUTE, -30);
+        if (!next.after(now)) next.add(Calendar.DAY_OF_YEAR, 1);
         schedule(context, GYM_ID, ACTION_GYM, next.getTimeInMillis());
     }
 
     private static void scheduleWater(Context context, SharedPreferences prefs) {
         int interval = Math.max(15, Math.min(180, prefs.getInt("water_interval", 60)));
-        Calendar start = Calendar.getInstance();
-        start.set(Calendar.HOUR_OF_DAY, prefs.getInt("water_start_hour", 8));
-        start.set(Calendar.MINUTE, prefs.getInt("water_start_minute", 0));
-        start.set(Calendar.SECOND, 0);
-        start.set(Calendar.MILLISECOND, 0);
-        Calendar end = (Calendar) start.clone();
-        end.set(Calendar.HOUR_OF_DAY, prefs.getInt("water_end_hour", 22));
-        end.set(Calendar.MINUTE, prefs.getInt("water_end_minute", 0));
-        if (!end.after(start)) end.add(Calendar.DAY_OF_YEAR, 1);
-
         Calendar now = Calendar.getInstance();
-        if (!now.before(end)) {
-            start.add(Calendar.DAY_OF_YEAR, 1);
-            end.add(Calendar.DAY_OF_YEAR, 1);
-        }
-        Calendar next;
-        if (now.before(start)) {
-            next = (Calendar) start.clone();
-            next.add(Calendar.MINUTE, interval);
-        } else {
-            long elapsed = now.getTimeInMillis() - start.getTimeInMillis();
-            int steps = (int) (elapsed / (interval * 60_000L)) + 1;
-            next = (Calendar) start.clone();
-            next.add(Calendar.MINUTE, steps * interval);
-            if (next.after(end)) {
-                start.add(Calendar.DAY_OF_YEAR, 1);
-                next = (Calendar) start.clone();
-                next.add(Calendar.MINUTE, interval);
+        Calendar activeStart = (Calendar) now.clone();
+        activeStart.set(Calendar.HOUR_OF_DAY, prefs.getInt("water_end_hour", 8));
+        activeStart.set(Calendar.MINUTE, prefs.getInt("water_end_minute", 0));
+        activeStart.set(Calendar.SECOND, 0);
+        activeStart.set(Calendar.MILLISECOND, 0);
+        Calendar activeEnd = (Calendar) now.clone();
+        activeEnd.set(Calendar.HOUR_OF_DAY, prefs.getInt("water_start_hour", 22));
+        activeEnd.set(Calendar.MINUTE, prefs.getInt("water_start_minute", 0));
+        activeEnd.set(Calendar.SECOND, 0);
+        activeEnd.set(Calendar.MILLISECOND, 0);
+        if (!activeEnd.after(activeStart)) activeEnd.add(Calendar.DAY_OF_YEAR, 1);
+
+        if (now.before(activeStart)) {
+            if (activeEnd.get(Calendar.DAY_OF_YEAR) != activeStart.get(Calendar.DAY_OF_YEAR)) {
+                Calendar previousEnd = (Calendar) activeEnd.clone();
+                previousEnd.add(Calendar.DAY_OF_YEAR, -1);
+                if (now.before(previousEnd)) {
+                    activeStart.add(Calendar.DAY_OF_YEAR, -1);
+                    activeEnd.add(Calendar.DAY_OF_YEAR, -1);
+                }
             }
+        } else if (!now.before(activeEnd)) {
+            activeStart.add(Calendar.DAY_OF_YEAR, 1);
+            activeEnd.add(Calendar.DAY_OF_YEAR, 1);
         }
-        if (!next.after(now)) next.add(Calendar.MINUTE, interval);
+
+        Calendar next;
+        if (now.before(activeStart)) next = (Calendar) activeStart.clone();
+        else {
+            long elapsed = now.getTimeInMillis() - activeStart.getTimeInMillis();
+            int intervals = (int) (elapsed / (interval * 60_000L)) + 1;
+            next = (Calendar) activeStart.clone();
+            next.add(Calendar.MINUTE, intervals * interval);
+        }
+        if (!next.before(activeEnd)) {
+            activeStart.add(Calendar.DAY_OF_YEAR, 1);
+            next = activeStart;
+        }
         schedule(context, WATER_ID, ACTION_WATER, next.getTimeInMillis());
     }
 
@@ -118,7 +148,7 @@ final class ReminderScheduler {
         NotificationChannel gym = new NotificationChannel(CHANNEL_GYM, "Gym reminders", NotificationManager.IMPORTANCE_DEFAULT);
         gym.setDescription("Your scheduled training reminder.");
         NotificationChannel water = new NotificationChannel(CHANNEL_WATER, "Water reminders", NotificationManager.IMPORTANCE_DEFAULT);
-        water.setDescription("Hydration reminders during your active hours.");
+        water.setDescription("Hydration reminders outside your quiet hours.");
         manager.createNotificationChannel(gym);
         manager.createNotificationChannel(water);
     }

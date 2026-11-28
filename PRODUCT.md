@@ -1,4 +1,4 @@
-﻿# Product
+# Product
 
 <!-- impeccable:product-schema 1 -->
 
@@ -31,8 +31,9 @@ The user checks today's session before the gym, logs sets between exercises, and
 - Android application with an installable APK.
 - Workout history, set details, hydration entries, preferences, and plan data stored locally.
 - Six training days per week, with a machine-only plan preloaded and editable. The precise exercise split was not supplied, so the initial split is an editable default.
-- Gym reminder at 19:00.
-- Hydration reminders every 60 minutes and a daily target of 5,000 ml; reminder interval, quiet window, and target can be changed.
+- Daily gym reminder 30 minutes before the selected session time (19:00 by default).
+- On-device step counter with a configurable 10,000-step daily goal, daily history, previous-week navigation, and weekly totals, averages, goal days, and best day. Background tracking uses the Android step sensor and a persistent notification; manual entries work when a device has no compatible sensor.
+- Hydration reminders every 60 minutes during active hours, with default quiet hours from 22:00 to 08:00 and a test notification in Settings; interval, quiet hours, and 5,000 ml target can be changed.
 - Hevy-inspired workout logging, personal records, and progress charts.
 - Local backup and export/restore for the user's records.
 - No account, cloud sync, analytics, or network dependency is specified.
@@ -43,7 +44,7 @@ The user checks today's session before the gym, logs sets between exercises, and
 - Product name: GlowUp.
 - Tagline: BUILD YOUR BEST SELF.
 - Dark theme with neon green as the accent.
-- Six-day machine-only training schedule, 19:00 gym reminder, 60-minute water reminders, and 5,000 ml daily hydration goal.
+- Six-day machine-only training schedule, a 19:00 default gym session with an 18:30 daily reminder, 60-minute water reminders, and a 5,000 ml daily hydration goal.
 
 ## Evidence on Hand
 

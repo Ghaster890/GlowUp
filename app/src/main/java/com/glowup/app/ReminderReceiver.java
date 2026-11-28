@@ -16,12 +16,14 @@ final class ReminderReceiver extends BroadcastReceiver {
         String action = intent.getAction();
         SharedPreferences prefs = context.getSharedPreferences("glowup", Context.MODE_PRIVATE);
         boolean gym = ReminderScheduler.ACTION_GYM.equals(action);
-        if (gym && prefs.getBoolean("gym_enabled", true)) show(context, true);
-        if (!gym && ReminderScheduler.ACTION_WATER.equals(action) && prefs.getBoolean("water_enabled", true)) show(context, false);
+        if (gym && prefs.getBoolean("gym_enabled", true)) show(context, true, false);
+        if (!gym && ReminderScheduler.ACTION_WATER.equals(action) && prefs.getBoolean("water_enabled", true)) show(context, false, false);
         ReminderScheduler.scheduleNext(context, prefs, action);
     }
 
-    private void show(Context context, boolean gym) {
+    static void sendTestWater(Context context) { show(context, false, true); }
+
+    private static void show(Context context, boolean gym, boolean test) {
         if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
         ReminderScheduler.createChannels(context);
         Intent open = new Intent(context, MainActivity.class);
@@ -29,8 +31,11 @@ final class ReminderReceiver extends BroadcastReceiver {
         PendingIntent tap = PendingIntent.getActivity(context, gym ? 19002 : 60002, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         String channel = gym ? ReminderScheduler.CHANNEL_GYM : ReminderScheduler.CHANNEL_WATER;
-        String title = gym ? "Gym time" : "Hydration check";
-        String body = gym ? "Your machine workout is ready when you are."
+        String title = test ? "Water reminder test" : gym ? "Gym session in 30 minutes" : "Hydration check";
+        String body = test ? "GlowUp can send water reminders to this phone."
+                : gym ? "Your daily session starts at " + String.format(java.util.Locale.getDefault(), "%02d:%02d",
+                context.getSharedPreferences("glowup", Context.MODE_PRIVATE).getInt("gym_hour", 19),
+                context.getSharedPreferences("glowup", Context.MODE_PRIVATE).getInt("gym_minute", 0)) + "."
                 : "Add a glass of water and keep your hydration goal in sight.";
         Notification.Builder builder = new Notification.Builder(context, channel)
                 .setSmallIcon(R.drawable.ic_stat_glowup)

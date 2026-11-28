@@ -20,7 +20,7 @@ import java.util.UUID;
 
 final class GlowDb extends SQLiteOpenHelper {
     private static final String DB_NAME = "glowup.db";
-    private static final int DB_VERSION = 1;
+    private static final int DB_VERSION = 2;
     GlowDb(Context context) { super(context, DB_NAME, null, DB_VERSION); }
     @Override public void onConfigure(SQLiteDatabase db) { db.setForeignKeyConstraintsEnabled(true); }
 
@@ -31,9 +31,16 @@ final class GlowDb extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE workout_exercises(id INTEGER PRIMARY KEY AUTOINCREMENT, workout_id TEXT NOT NULL, name TEXT NOT NULL, sort_order INTEGER NOT NULL, FOREIGN KEY(workout_id) REFERENCES workouts(id) ON DELETE CASCADE)");
         db.execSQL("CREATE TABLE workout_sets(id INTEGER PRIMARY KEY AUTOINCREMENT, exercise_id INTEGER NOT NULL, set_no INTEGER NOT NULL, weight_kg REAL NOT NULL DEFAULT 0, reps INTEGER NOT NULL DEFAULT 0, completed INTEGER NOT NULL DEFAULT 0, UNIQUE(exercise_id,set_no), FOREIGN KEY(exercise_id) REFERENCES workout_exercises(id) ON DELETE CASCADE)");
         db.execSQL("CREATE TABLE water_entries(id TEXT PRIMARY KEY, logged_at INTEGER NOT NULL, amount_ml INTEGER NOT NULL)");
+        createStepTables(db);
         seed(db);
     }
-    @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int newVersion) { }
+    @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int newVersion) {
+        if (oldVersion < 2) createStepTables(db);
+    }
+    private void createStepTables(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS step_days(day_key TEXT PRIMARY KEY, steps INTEGER NOT NULL DEFAULT 0 CHECK(steps>=0))");
+        db.execSQL("CREATE TABLE IF NOT EXISTS step_sensor_state(id INTEGER PRIMARY KEY CHECK(id=1), last_total INTEGER NOT NULL, boot_count INTEGER NOT NULL)");
+    }
 
     private void seed(SQLiteDatabase db) {
         String[] titles={"Push","Pull","Legs","Upper","Lower","Full body"};
@@ -216,16 +223,54 @@ final class GlowDb extends SQLiteOpenHelper {
         getWritableDatabase().insert("water_entries",null,v);
     }
 
+    static String stepDateKey(long timestamp) {
+        return new java.text.SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new java.util.Date(timestamp));
+    }
+    int getTodayStepCount() { return getStepCount(stepDateKey(System.currentTimeMillis())); }
+    int getStepCount(String dayKey) { return getStepCount(getReadableDatabase(),dayKey); }
+    private int getStepCount(SQLiteDatabase db,String dayKey) {
+        try(Cursor c=db.rawQuery("SELECT steps FROM step_days WHERE day_key=?",new String[]{dayKey})){
+            return c.moveToFirst()?c.getInt(0):0;
+        }
+    }
+    int[] getStepWeek(long startMillis) {
+        Calendar end=Calendar.getInstance(); end.setTimeInMillis(startMillis); end.add(Calendar.DAY_OF_YEAR,6);
+        String first=stepDateKey(startMillis),last=stepDateKey(end.getTimeInMillis());
+        Map<String,Integer> found=new HashMap<>();
+        try(Cursor c=getReadableDatabase().rawQuery("SELECT day_key,steps FROM step_days WHERE day_key>=? AND day_key<=?",
+                new String[]{first,last})){while(c.moveToNext())found.put(c.getString(0),c.getInt(1));}
+        int[] values=new int[7]; Calendar day=Calendar.getInstance(); day.setTimeInMillis(startMillis);
+        for(int i=0;i<7;i++){Integer value=found.get(stepDateKey(day.getTimeInMillis()));values[i]=value==null?0:value;day.add(Calendar.DAY_OF_YEAR,1);}
+        return values;
+    }
+    void addManualSteps(String dayKey,int amount) {
+        if(amount>0)getWritableDatabase().execSQL("INSERT INTO step_days(day_key,steps) VALUES(?,?) ON CONFLICT(day_key) DO UPDATE SET steps=steps+excluded.steps",new Object[]{dayKey,amount});
+    }
+    synchronized int recordSensorSteps(int total,int bootCount,String eventDay,String today) {
+        SQLiteDatabase db=getWritableDatabase(); db.beginTransaction();
+        try {
+            int delta=0;
+            try(Cursor c=db.rawQuery("SELECT last_total,boot_count FROM step_sensor_state WHERE id=1",null)){
+                if(c.moveToFirst()){int previous=c.getInt(0),previousBoot=c.getInt(1);
+                    delta=bootCount==previousBoot&&total>=previous?total-previous:Math.max(0,total);}
+            }
+            db.execSQL("INSERT OR REPLACE INTO step_sensor_state(id,last_total,boot_count) VALUES(1,?,?)",new Object[]{Math.max(0,total),bootCount});
+            if(delta>0)db.execSQL("INSERT INTO step_days(day_key,steps) VALUES(?,?) ON CONFLICT(day_key) DO UPDATE SET steps=steps+excluded.steps",new Object[]{eventDay,delta});
+            int count=getStepCount(db,today); db.setTransactionSuccessful(); return count;
+        } finally { db.endTransaction(); }
+    }
+
     JSONObject exportBackup(SharedPreferences prefs) throws Exception {
         JSONObject root=new JSONObject(); root.put("app","GlowUp"); root.put("backupVersion",1); root.put("exportedAt",System.currentTimeMillis());
         SQLiteDatabase db=getReadableDatabase();
         root.put("planDays",tableToJson(db,"plan_days")); root.put("planExercises",tableToJson(db,"plan_exercises"));
         root.put("workouts",tableToJson(db,"workouts")); root.put("workoutExercises",tableToJson(db,"workout_exercises"));
-        root.put("workoutSets",tableToJson(db,"workout_sets")); root.put("waterEntries",tableToJson(db,"water_entries"));
+        root.put("workoutSets",tableToJson(db,"workout_sets")); root.put("waterEntries",tableToJson(db,"water_entries")); root.put("stepDays",tableToJson(db,"step_days"));
         JSONObject settings=new JSONObject();
         String[] ints={"goal_ml","water_interval","water_start_hour","water_start_minute","water_end_hour","water_end_minute","gym_hour","gym_minute"};
         int[] defaults={5000,60,8,0,22,0,19,0};
         for(int i=0;i<ints.length;i++)settings.put(ints[i],prefs.getInt(ints[i],defaults[i]));
+        settings.put("step_goal",prefs.getInt("step_goal",10000));
         settings.put("gym_enabled",prefs.getBoolean("gym_enabled",true)); settings.put("water_enabled",prefs.getBoolean("water_enabled",true));
         settings.put("use_lb",prefs.getBoolean("use_lb",false)); root.put("settings",settings);
         return root;
@@ -262,8 +307,15 @@ final class GlowDb extends SQLiteOpenHelper {
             if(sets!=null)for(int i=0;i<sets.length();i++){JSONObject r=sets.getJSONObject(i);Integer exercise=idMap.get(r.getInt("exercise_id"));if(exercise==null)continue;int number=r.getInt("set_no");if(!exists(db,"SELECT id FROM workout_sets WHERE exercise_id=? AND set_no=?",new String[]{exercise.toString(),Integer.toString(number)})){ContentValues v=new ContentValues();v.put("exercise_id",exercise);v.put("set_no",number);v.put("weight_kg",r.optDouble("weight_kg"));v.put("reps",r.optInt("reps"));v.put("completed",r.optInt("completed"));db.insert("workout_sets",null,v);}}
             JSONArray water=root.optJSONArray("waterEntries");
             if(water!=null)for(int i=0;i<water.length();i++){JSONObject r=water.getJSONObject(i);ContentValues v=new ContentValues();v.put("id",r.getString("id"));v.put("logged_at",r.getLong("logged_at"));v.put("amount_ml",r.getInt("amount_ml"));db.insertWithOnConflict("water_entries",null,v,SQLiteDatabase.CONFLICT_IGNORE);}
+            JSONArray steps=root.optJSONArray("stepDays");
+            if(steps!=null)for(int i=0;i<steps.length();i++){
+                JSONObject r=steps.getJSONObject(i);String day=r.getString("day_key");
+                int merged=Math.max(getStepCount(db,day),Math.max(0,r.optInt("steps")));
+                ContentValues v=new ContentValues();v.put("day_key",day);v.put("steps",merged);
+                db.insertWithOnConflict("step_days",null,v,SQLiteDatabase.CONFLICT_REPLACE);
+            }
             JSONObject s=root.optJSONObject("settings");
-            if(s!=null){SharedPreferences.Editor e=prefs.edit();String[] keys={"goal_ml","water_interval","water_start_hour","water_start_minute","water_end_hour","water_end_minute","gym_hour","gym_minute"};for(String k:keys)if(s.has(k))e.putInt(k,s.optInt(k));if(s.has("gym_enabled"))e.putBoolean("gym_enabled",s.optBoolean("gym_enabled"));if(s.has("water_enabled"))e.putBoolean("water_enabled",s.optBoolean("water_enabled"));if(s.has("use_lb"))e.putBoolean("use_lb",s.optBoolean("use_lb"));e.apply();}
+            if(s!=null){SharedPreferences.Editor e=prefs.edit();String[] keys={"goal_ml","water_interval","water_start_hour","water_start_minute","water_end_hour","water_end_minute","gym_hour","gym_minute","step_goal"};for(String k:keys)if(s.has(k))e.putInt(k,s.optInt(k));if(s.has("gym_enabled"))e.putBoolean("gym_enabled",s.optBoolean("gym_enabled"));if(s.has("water_enabled"))e.putBoolean("water_enabled",s.optBoolean("water_enabled"));if(s.has("use_lb"))e.putBoolean("use_lb",s.optBoolean("use_lb"));e.apply();}
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
     }
