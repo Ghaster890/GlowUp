@@ -35,6 +35,7 @@ The user checks today's session before the gym, logs sets between exercises, and
 - On-device step counter with a configurable 10,000-step daily goal, daily history, previous-week navigation, and weekly totals, averages, goal days, and best day. Background tracking uses the Android step sensor and a persistent notification; manual entries work when a device has no compatible sensor.
 - Hydration reminders every 60 minutes during active hours, with default quiet hours from 22:00 to 08:00 and a test notification in Settings; interval, quiet hours, and 5,000 ml target can be changed.
 - Hevy-inspired workout logging, personal records, and progress charts.
+- Manual sleep logging from bedtime and wake time, with an adjustable duration goal and weekly history. Duration is derived from entered times; sleep stages are not measured.
 - Local backup and export/restore for the user's records.
 - No account, cloud sync, analytics, or network dependency is specified.
 - Notification delivery depends on the user allowing notifications and the Android device's alarm and battery settings.
@@ -48,7 +49,7 @@ The user checks today's session before the gym, logs sets between exercises, and
 
 ## Evidence on Hand
 
-The app name, tagline, theme, training split, reminders, goals, and core requirements come from the user's specification and linked chat. The app must not present fabricated workout history or progress as real user data.
+The app name, tagline, theme, training split, reminders, goals, and core requirements come from the user's specification and linked chat. The app must not present fabricated workout, sleep, or step history as real user data.
 
 ## Product Principles
 

@@ -20,7 +20,7 @@ import java.util.UUID;
 
 final class GlowDb extends SQLiteOpenHelper {
     private static final String DB_NAME = "glowup.db";
-    private static final int DB_VERSION = 3;
+    private static final int DB_VERSION = 4;
     GlowDb(Context context) { super(context, DB_NAME, null, DB_VERSION); }
     @Override public void onConfigure(SQLiteDatabase db) { db.setForeignKeyConstraintsEnabled(true); }
 
@@ -32,6 +32,7 @@ final class GlowDb extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE workout_sets(id INTEGER PRIMARY KEY AUTOINCREMENT, exercise_id INTEGER NOT NULL, set_no INTEGER NOT NULL, weight_kg REAL NOT NULL DEFAULT 0, reps INTEGER NOT NULL DEFAULT 0, completed INTEGER NOT NULL DEFAULT 0, UNIQUE(exercise_id,set_no), FOREIGN KEY(exercise_id) REFERENCES workout_exercises(id) ON DELETE CASCADE)");
         db.execSQL("CREATE TABLE water_entries(id TEXT PRIMARY KEY, logged_at INTEGER NOT NULL, amount_ml INTEGER NOT NULL)");
         createStepTables(db);
+        createSleepTable(db);
         seed(db);
     }
     @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int newVersion) {
@@ -42,10 +43,14 @@ final class GlowDb extends SQLiteOpenHelper {
             db.execSQL("UPDATE plan_exercises SET target_reps_max=target_reps");
             seed(db);
         }
+        if (oldVersion < 4) createSleepTable(db);
     }
     private void createStepTables(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE IF NOT EXISTS step_days(day_key TEXT PRIMARY KEY, steps INTEGER NOT NULL DEFAULT 0 CHECK(steps>=0))");
         db.execSQL("CREATE TABLE IF NOT EXISTS step_sensor_state(id INTEGER PRIMARY KEY CHECK(id=1), last_total INTEGER NOT NULL, boot_count INTEGER NOT NULL)");
+    }
+    private void createSleepTable(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS sleep_entries(wake_date TEXT PRIMARY KEY, bedtime_at INTEGER NOT NULL, wake_at INTEGER NOT NULL CHECK(wake_at>bedtime_at))");
     }
 
     private void seed(SQLiteDatabase db) {
@@ -276,6 +281,42 @@ final class GlowDb extends SQLiteOpenHelper {
         ContentValues v=new ContentValues(); v.put("id",UUID.randomUUID().toString()); v.put("logged_at",System.currentTimeMillis()); v.put("amount_ml",amount);
         getWritableDatabase().insert("water_entries",null,v);
     }
+    static String sleepDateKey(long timestamp) {
+        return new java.text.SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new java.util.Date(timestamp));
+    }
+    void saveSleepEntry(String wakeDate,long bedtimeAt,long wakeAt) {
+        if(wakeDate==null||wakeDate.isEmpty()||wakeAt<=bedtimeAt)return;
+        ContentValues v=new ContentValues(); v.put("wake_date",wakeDate); v.put("bedtime_at",bedtimeAt); v.put("wake_at",wakeAt);
+        getWritableDatabase().insertWithOnConflict("sleep_entries",null,v,SQLiteDatabase.CONFLICT_REPLACE);
+    }
+    SleepEntry getSleepEntry(String wakeDate) {
+        try(Cursor c=getReadableDatabase().rawQuery("SELECT wake_date,bedtime_at,wake_at FROM sleep_entries WHERE wake_date=?",new String[]{wakeDate})){
+            return c.moveToFirst()?readSleepEntry(c):null;
+        }
+    }
+    SleepEntry getLatestSleepEntry() {
+        try(Cursor c=getReadableDatabase().rawQuery("SELECT wake_date,bedtime_at,wake_at FROM sleep_entries ORDER BY wake_date DESC LIMIT 1",null)){
+            return c.moveToFirst()?readSleepEntry(c):null;
+        }
+    }
+    List<SleepEntry> getRecentSleepEntries(int limit) {
+        List<SleepEntry> result=new ArrayList<>();
+        try(Cursor c=getReadableDatabase().rawQuery("SELECT wake_date,bedtime_at,wake_at FROM sleep_entries ORDER BY wake_date DESC LIMIT ?",new String[]{Integer.toString(Math.max(1,limit))})){
+            while(c.moveToNext())result.add(readSleepEntry(c));
+        }
+        return result;
+    }
+    SleepEntry[] getSleepWeek(long startMillis) {
+        Calendar end=Calendar.getInstance(); end.setTimeInMillis(startMillis); end.add(Calendar.DAY_OF_YEAR,6);
+        String first=sleepDateKey(startMillis),last=sleepDateKey(end.getTimeInMillis());
+        Map<String,SleepEntry> found=new HashMap<>();
+        try(Cursor c=getReadableDatabase().rawQuery("SELECT wake_date,bedtime_at,wake_at FROM sleep_entries WHERE wake_date>=? AND wake_date<=?",
+                new String[]{first,last})){while(c.moveToNext()){SleepEntry entry=readSleepEntry(c);found.put(entry.wakeDate,entry);}}
+        SleepEntry[] values=new SleepEntry[7]; Calendar day=Calendar.getInstance(); day.setTimeInMillis(startMillis);
+        for(int i=0;i<7;i++){values[i]=found.get(sleepDateKey(day.getTimeInMillis()));day.add(Calendar.DAY_OF_YEAR,1);}
+        return values;
+    }
+    private SleepEntry readSleepEntry(Cursor c){return new SleepEntry(c.getString(0),c.getLong(1),c.getLong(2));}
 
     static String stepDateKey(long timestamp) {
         return new java.text.SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new java.util.Date(timestamp));
@@ -319,10 +360,11 @@ final class GlowDb extends SQLiteOpenHelper {
         SQLiteDatabase db=getReadableDatabase();
         root.put("planDays",tableToJson(db,"plan_days")); root.put("planExercises",tableToJson(db,"plan_exercises"));
         root.put("workouts",tableToJson(db,"workouts")); root.put("workoutExercises",tableToJson(db,"workout_exercises"));
-        root.put("workoutSets",tableToJson(db,"workout_sets")); root.put("waterEntries",tableToJson(db,"water_entries")); root.put("stepDays",tableToJson(db,"step_days"));
+        root.put("workoutSets",tableToJson(db,"workout_sets")); root.put("waterEntries",tableToJson(db,"water_entries"));
+        root.put("stepDays",tableToJson(db,"step_days")); root.put("sleepEntries",tableToJson(db,"sleep_entries"));
         JSONObject settings=new JSONObject();
-        String[] ints={"goal_ml","water_interval","water_start_hour","water_start_minute","water_end_hour","water_end_minute","gym_hour","gym_minute"};
-        int[] defaults={5000,60,8,0,22,0,19,0};
+        String[] ints={"goal_ml","water_interval","water_start_hour","water_start_minute","water_end_hour","water_end_minute","gym_hour","gym_minute","sleep_goal_minutes"};
+        int[] defaults={5000,60,8,0,22,0,19,0,480};
         for(int i=0;i<ints.length;i++)settings.put(ints[i],prefs.getInt(ints[i],defaults[i]));
         settings.put("step_goal",prefs.getInt("step_goal",10000));
         settings.put("gym_enabled",prefs.getBoolean("gym_enabled",true)); settings.put("water_enabled",prefs.getBoolean("water_enabled",true));
@@ -368,8 +410,14 @@ final class GlowDb extends SQLiteOpenHelper {
                 ContentValues v=new ContentValues();v.put("day_key",day);v.put("steps",merged);
                 db.insertWithOnConflict("step_days",null,v,SQLiteDatabase.CONFLICT_REPLACE);
             }
+            JSONArray sleep=root.optJSONArray("sleepEntries");
+            if(sleep!=null)for(int i=0;i<sleep.length();i++){
+                JSONObject r=sleep.getJSONObject(i);ContentValues v=new ContentValues();
+                v.put("wake_date",r.getString("wake_date"));v.put("bedtime_at",r.getLong("bedtime_at"));v.put("wake_at",r.getLong("wake_at"));
+                db.insertWithOnConflict("sleep_entries",null,v,SQLiteDatabase.CONFLICT_IGNORE);
+            }
             JSONObject s=root.optJSONObject("settings");
-            if(s!=null){SharedPreferences.Editor e=prefs.edit();String[] keys={"goal_ml","water_interval","water_start_hour","water_start_minute","water_end_hour","water_end_minute","gym_hour","gym_minute","step_goal"};for(String k:keys)if(s.has(k))e.putInt(k,s.optInt(k));if(s.has("gym_enabled"))e.putBoolean("gym_enabled",s.optBoolean("gym_enabled"));if(s.has("water_enabled"))e.putBoolean("water_enabled",s.optBoolean("water_enabled"));if(s.has("use_lb"))e.putBoolean("use_lb",s.optBoolean("use_lb"));e.apply();}
+            if(s!=null){SharedPreferences.Editor e=prefs.edit();String[] keys={"goal_ml","water_interval","water_start_hour","water_start_minute","water_end_hour","water_end_minute","gym_hour","gym_minute","step_goal","sleep_goal_minutes"};for(String k:keys)if(s.has(k))e.putInt(k,s.optInt(k));if(s.has("gym_enabled"))e.putBoolean("gym_enabled",s.optBoolean("gym_enabled"));if(s.has("water_enabled"))e.putBoolean("water_enabled",s.optBoolean("water_enabled"));if(s.has("use_lb"))e.putBoolean("use_lb",s.optBoolean("use_lb"));e.apply();}
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
     }
@@ -407,5 +455,10 @@ final class GlowDb extends SQLiteOpenHelper {
     static final class PersonalRecord {
         final String exercise; final double weight; final int reps; final long when;
         PersonalRecord(String exercise,double weight,int reps,long when){this.exercise=exercise;this.weight=weight;this.reps=reps;this.when=when;}
+    }
+    static final class SleepEntry {
+        final String wakeDate; final long bedtimeAt,wakeAt;
+        SleepEntry(String wakeDate,long bedtimeAt,long wakeAt){this.wakeDate=wakeDate;this.bedtimeAt=bedtimeAt;this.wakeAt=wakeAt;}
+        int durationMinutes(){return (int)((wakeAt-bedtimeAt)/60000L);}
     }
 }

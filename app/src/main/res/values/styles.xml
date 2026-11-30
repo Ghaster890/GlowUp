@@ -2,6 +2,9 @@
     <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:colorAccent">#B8FF3B</item>
+        <item name="android:colorBackgroundFloating">#111813</item>
+        <item name="android:textColorPrimary">#F4F7F2</item>
+        <item name="android:textColorSecondary">#9AA69D</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowActionModeOverlay">true</item>
         <item name="android:windowBackground">#080B09</item>

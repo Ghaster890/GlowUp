@@ -22,6 +22,7 @@ The APK is debug-signed for direct installation. It is not a Play Store release.
 - An editable, six-day, machine-only Push / Pull / Legs plan repeated twice weekly, with Sunday as the rest day. Each movement shows its machine, sets, and rep range.
 - A daily gym reminder 30 minutes before the selected session time (19:00 by default).
 - On-device step tracking with a configurable 10,000-step goal, daily history, and a week-by-week graph with totals, averages, goal days, and best day. Background counting uses the phone step sensor and an ongoing notification; manual entries are available if the device has no compatible sensor.
+- Manual sleep logging from bedtime and wake time, with a configurable duration goal and weekly history. Duration is calculated from the entered times; sleep stages are not measured.
 - Water reminders every 60 minutes during active hours, with default quiet hours from 22:00 to 08:00. Settings includes a test notification.
 - A daily hydration goal of 5,000 ml.
 - Workout logging for weight, reps, completed sets, and previous-session reference.
@@ -45,7 +46,7 @@ Warm up for 5-10 minutes. Rest 90-120 seconds after compound machine movements a
 
 ## Offline data and privacy
 
-GlowUp stores workout and hydration records on the phone and does not require an account or internet access. Uninstalling the app removes its local database, so export a backup first if you want to preserve your records.
+GlowUp stores workout, sleep, step, and hydration records on the phone and does not require an account or internet access. Uninstalling the app removes its local database, so export a backup first if you want to preserve your records.
 
 ## Build from source
 

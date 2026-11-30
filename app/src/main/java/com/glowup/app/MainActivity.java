@@ -1,8 +1,10 @@
 package com.glowup.app;
 
 import android.Manifest;
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.DatePickerDialog;
 import android.app.TimePickerDialog;
 import android.content.Context;
 import android.content.BroadcastReceiver;
@@ -31,6 +33,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -64,13 +67,17 @@ public final class MainActivity extends Activity {
     private LinearLayout shell;
     private FrameLayout contentHost;
     private int tab = HOME, planDay;
+    private int renderedTab = HOME;
     private String activeSessionId;
-    private int stepWeekOffset;
+    private int stepWeekOffset, sleepWeekOffset;
     private boolean stepReceiverRegistered, stepPermissionPending;
     private TextView stepCountView, stepGoalView, stepStatusView, stepWeekRangeView, stepWeekStatsView;
     private Button stepPrimaryButton, stepManualButton, stepWeekNextButton;
     private StepMeterView stepMeterView;
     private StepWeekChartView stepWeekChartView;
+    private TextView sleepWeekRangeView, sleepWeekStatsView;
+    private Button sleepWeekNextButton;
+    private SleepWeekChartView sleepWeekChartView;
     private final BroadcastReceiver stepUpdates = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             refreshStepSummary();
@@ -146,6 +153,7 @@ public final class MainActivity extends Activity {
         stepCountView = null; stepGoalView = null; stepStatusView = null; stepPrimaryButton = null;
         stepManualButton = null; stepMeterView = null; stepWeekRangeView = null; stepWeekStatsView = null;
         stepWeekChartView = null; stepWeekNextButton = null;
+        sleepWeekRangeView = null; sleepWeekStatsView = null; sleepWeekChartView = null; sleepWeekNextButton = null;
         shell.removeAllViews();
         shell.addView(buildTopBar(), new LinearLayout.LayoutParams(-1, dp(68)));
         contentHost = new FrameLayout(this);
@@ -163,8 +171,19 @@ public final class MainActivity extends Activity {
         else renderSettings(page);
         scroll.addView(page, new ScrollView.LayoutParams(-1, -2));
         contentHost.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+        int previousTab=renderedTab;
+        if(previousTab!=tab)animateTabContent(scroll,previousTab,tab);
+        renderedTab=tab;
         shell.addView(activeSessionId == null ? buildBottomNav() : buildWorkoutBar(),
                 new LinearLayout.LayoutParams(-1, dp(72)));
+    }
+
+    private void animateTabContent(View content,int fromTab,int toTab) {
+        if(!ValueAnimator.areAnimatorsEnabled())return;
+        float offset=toTab>fromTab?dp(18):-dp(18);
+        content.setTranslationX(offset);content.setScaleX(0.985f);content.setScaleY(0.985f);content.setAlpha(0.92f);
+        content.animate().translationX(0).scaleX(1f).scaleY(1f).alpha(1f).setDuration(220)
+                .setInterpolator(new DecelerateInterpolator(1.6f)).start();
     }
 
     private LinearLayout buildTopBar() {
@@ -254,6 +273,7 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams headLp = lp(-1, -2); headLp.topMargin = dp(5);
         page.addView(headline, headLp);
 
+        addSectionHeading(page,"Training","Today's planned machine session");
         LinearLayout session = card();
         session.setPadding(dp(18), dp(18), dp(18), dp(16));
         LinearLayout titleLine = row(); titleLine.setGravity(Gravity.CENTER_VERTICAL);
@@ -295,9 +315,11 @@ public final class MainActivity extends Activity {
             session.addView(viewPlan, viewLp);
             viewPlan.setOnClickListener(v -> { tab = TRAIN; rebuild(); });
         }
-        LinearLayout.LayoutParams sessionLp = lp(-1, -2); sessionLp.topMargin = dp(18);
+        LinearLayout.LayoutParams sessionLp = lp(-1, -2); sessionLp.topMargin = dp(0);
         page.addView(session, sessionLp);
 
+        renderSleepCard(page);
+        addSectionHeading(page,"Steps","Daily total and goal progress");
         renderStepCard(page);
         addSectionHeading(page, "Water", "5,000 ml daily goal");
         int drank = db.getTodayWater();
@@ -506,8 +528,36 @@ public final class MainActivity extends Activity {
         manualLp.topMargin=dp(10); actions.addView(stepManualButton,manualLp);
         stepManualButton.setOnClickListener(v->promptManualSteps());
         steps.addView(actions);
-        LinearLayout.LayoutParams cardLp=lp(-1,-2); cardLp.topMargin=dp(16); page.addView(steps,cardLp);
+        LinearLayout.LayoutParams cardLp=lp(-1,-2); cardLp.topMargin=dp(0); page.addView(steps,cardLp);
         refreshStepSummary();
+    }
+
+    private void renderSleepCard(LinearLayout page) {
+        addSectionHeading(page,"Sleep","Nightly duration goal · "+sleepGoalLabel());
+        GlowDb.SleepEntry latest=db.getLatestSleepEntry();
+        GlowDb.SleepEntry today=db.getSleepEntry(GlowDb.sleepDateKey(System.currentTimeMillis()));
+        LinearLayout box=card(); box.setPadding(dp(16),dp(14),dp(16),dp(14));
+        if(latest==null) {
+            box.addView(tx("No sleep logged yet.",15,WHITE,true));
+            TextView hint=tx("Enter bedtime and wake time to start your sleep history.",12,MUTED,false);
+            LinearLayout.LayoutParams hintLp=lp(-1,-2);hintLp.topMargin=dp(4);box.addView(hint,hintLp);
+        } else {
+            LinearLayout header=row();header.setGravity(Gravity.CENTER_VERTICAL);
+            header.addView(tx("Last recorded night",13,WHITE,true),new LinearLayout.LayoutParams(0,-2,1));
+            header.addView(tx(sleepDateLabel(latest.wakeAt),11,MUTED,false));box.addView(header);
+            LinearLayout total=row();total.setGravity(Gravity.BOTTOM);
+            total.addView(tx(sleepDurationLabel(latest.durationMinutes()),30,WHITE,true));
+            TextView goal=tx("  /  "+sleepGoalLabel(),12,MUTED,false);goal.setPadding(0,0,0,dp(5));total.addView(goal);
+            LinearLayout.LayoutParams totalLp=lp(-1,-2);totalLp.topMargin=dp(4);box.addView(total,totalLp);
+            SleepMeterView meter=new SleepMeterView(this,(float)latest.durationMinutes()/Math.max(1,sleepGoalMinutes()));
+            LinearLayout.LayoutParams meterLp=lp(-1,dp(8));meterLp.topMargin=dp(9);box.addView(meter,meterLp);
+            TextView times=tx("Bed "+sleepTimeLabel(latest.bedtimeAt)+"  ·  Wake "+sleepTimeLabel(latest.wakeAt),11,MUTED,false);
+            LinearLayout.LayoutParams timesLp=lp(-1,-2);timesLp.topMargin=dp(8);box.addView(times,timesLp);
+        }
+        Button log=button(today==null?"Log sleep":"Edit today's sleep",LIME,BG,13,true);
+        LinearLayout.LayoutParams logLp=lp(-1,dp(48));logLp.topMargin=dp(11);box.addView(log,logLp);
+        log.setOnClickListener(v->promptSleep(today));
+        LinearLayout.LayoutParams boxLp=lp(-1,-2);page.addView(box,boxLp);
     }
 
     private void renderStepAnalysis(LinearLayout page) {
@@ -530,6 +580,71 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams statsLp=lp(-1,-2); statsLp.topMargin=dp(4); box.addView(stepWeekStatsView,statsLp);
         LinearLayout.LayoutParams boxLp=lp(-1,-2); boxLp.topMargin=dp(4); page.addView(box,boxLp);
         refreshStepWeek();
+    }
+
+    private void renderSleepAnalysis(LinearLayout page) {
+        addSectionHeading(page,"Sleep","Time from entered bedtime to wake time");
+        LinearLayout box=card();box.setPadding(dp(14),dp(10),dp(14),dp(13));
+        LinearLayout nav=row();nav.setGravity(Gravity.CENTER_VERTICAL);
+        Button previous=button("Previous",SURFACE_2,WHITE,10,true);
+        LinearLayout.LayoutParams navLp=new LinearLayout.LayoutParams(dp(80),dp(48));
+        nav.addView(previous,navLp);previous.setOnClickListener(v->{sleepWeekOffset--;rebuild();});
+        sleepWeekRangeView=tx("",12,WHITE,true);sleepWeekRangeView.setGravity(Gravity.CENTER);
+        nav.addView(sleepWeekRangeView,new LinearLayout.LayoutParams(0,-2,1));
+        sleepWeekNextButton=button("Next",SURFACE_2,WHITE,10,true);nav.addView(sleepWeekNextButton,navLp);
+        sleepWeekNextButton.setOnClickListener(v->{if(sleepWeekOffset<0){sleepWeekOffset++;rebuild();}});
+        box.addView(nav);
+        sleepWeekChartView=new SleepWeekChartView(this);
+        LinearLayout.LayoutParams chartLp=lp(-1,dp(190));chartLp.topMargin=dp(5);box.addView(sleepWeekChartView,chartLp);
+        TextView legend=tx("Bars show logged hours. The line marks your nightly goal.",11,MUTED,false);
+        LinearLayout.LayoutParams legendLp=lp(-1,-2);legendLp.topMargin=dp(3);box.addView(legend,legendLp);
+        sleepWeekStatsView=tx("",12,WHITE,false);
+        LinearLayout.LayoutParams statsLp=lp(-1,-2);statsLp.topMargin=dp(8);box.addView(sleepWeekStatsView,statsLp);
+        LinearLayout.LayoutParams boxLp=lp(-1,-2);boxLp.topMargin=dp(4);page.addView(box,boxLp);
+        refreshSleepWeek();
+        List<GlowDb.SleepEntry> recent=db.getRecentSleepEntries(7);
+        if(recent.isEmpty()){
+            TextView empty=tx("Log bedtime and wake time to begin building your sleep history.",13,MUTED,false);
+            LinearLayout.LayoutParams emptyLp=lp(-1,-2);emptyLp.topMargin=dp(12);page.addView(empty,emptyLp);
+            Button log=button("Log sleep",LIME,BG,14,true);
+            LinearLayout.LayoutParams logLp=lp(-1,dp(50));logLp.topMargin=dp(10);page.addView(log,logLp);
+            log.setOnClickListener(v->promptSleep(null));
+            return;
+        }
+        addSectionHeading(page,"Recent nights","Tap a night to edit its times");
+        for(GlowDb.SleepEntry entry:recent){
+            LinearLayout item=row();item.setGravity(Gravity.CENTER_VERTICAL);item.setPadding(0,dp(9),0,dp(9));
+            LinearLayout detail=column();
+            detail.addView(tx(sleepDateLabel(entry.wakeAt),14,WHITE,true));
+            detail.addView(tx("Bed "+sleepTimeLabel(entry.bedtimeAt)+" · Wake "+sleepTimeLabel(entry.wakeAt),11,MUTED,false));
+            item.addView(detail,new LinearLayout.LayoutParams(0,-2,1));
+            item.addView(tx(sleepDurationLabel(entry.durationMinutes()),14,LIME,true));
+            item.setMinimumHeight(dp(58));item.setContentDescription("Edit sleep for "+sleepDateLabel(entry.wakeAt));
+            item.setOnClickListener(v->promptSleep(entry));page.addView(item);page.addView(divider());
+        }
+    }
+
+    private Calendar sleepWeekStart() {
+        Calendar start=Calendar.getInstance();start.set(Calendar.HOUR_OF_DAY,0);start.set(Calendar.MINUTE,0);
+        start.set(Calendar.SECOND,0);start.set(Calendar.MILLISECOND,0);
+        int back=(start.get(Calendar.DAY_OF_WEEK)-start.getFirstDayOfWeek()+7)%7;
+        start.add(Calendar.DAY_OF_YEAR,-back+sleepWeekOffset*7);return start;
+    }
+
+    private void refreshSleepWeek() {
+        if(sleepWeekChartView==null)return;
+        Calendar start=sleepWeekStart();GlowDb.SleepEntry[] entries=db.getSleepWeek(start.getTimeInMillis());
+        sleepWeekChartView.setData(entries,sleepGoalMinutes(),start,sleepWeekOffset==0?currentWeekDayIndex():-1);
+        Calendar end=(Calendar)start.clone();end.add(Calendar.DAY_OF_YEAR,6);
+        SimpleDateFormat date=new SimpleDateFormat("d MMM",Locale.getDefault());
+        String range=date.format(start.getTime())+" to "+date.format(end.getTime());
+        if(start.get(Calendar.YEAR)!=end.get(Calendar.YEAR))range=date.format(start.getTime())+" to "+new SimpleDateFormat("d MMM yyyy",Locale.getDefault()).format(end.getTime());
+        sleepWeekRangeView.setText(range);sleepWeekNextButton.setEnabled(sleepWeekOffset<0);
+        sleepWeekNextButton.setAlpha(sleepWeekOffset<0?1f:0.45f);
+        int total=0,nights=0,met=0;
+        for(GlowDb.SleepEntry entry:entries)if(entry!=null){int minutes=entry.durationMinutes();total+=minutes;nights++;if(minutes>=sleepGoalMinutes())met++;}
+        sleepWeekStatsView.setText(nights==0?"No sleep entries this week.":
+                "Average "+sleepDurationLabel(total/nights)+" across "+nights+" nights · Goal met "+met+" of "+nights);
     }
 
     private void refreshStepSummary() {
@@ -662,12 +777,118 @@ public final class MainActivity extends Activity {
                 }).show();
     }
 
+    private void chooseSleepGoal() {
+        int first=5*60,last=12*60,step=30,count=(last-first)/step+1;
+        String[] labels=new String[count];int[] values=new int[count];
+        int selected=0;
+        for(int i=0;i<count;i++){
+            values[i]=first+i*step;labels[i]=sleepDurationLabel(values[i]);
+            if(values[i]==sleepGoalMinutes())selected=i;
+        }
+        new AlertDialog.Builder(this).setTitle("Nightly sleep goal")
+                .setSingleChoiceItems(labels,selected,(d,which)->{
+                    prefs.edit().putInt("sleep_goal_minutes",values[which]).apply();
+                    d.dismiss();rebuild();
+                }).setNegativeButton("Cancel",null).show();
+    }
+
     private int stepGoal() { return prefs.getInt("step_goal",10000); }
+    private int sleepGoalMinutes() { return prefs.getInt("sleep_goal_minutes",480); }
+    private String sleepGoalLabel() { return sleepDurationLabel(sleepGoalMinutes()); }
+    private String sleepDurationLabel(int minutes) {
+        minutes=Math.max(0,minutes);
+        int hours=minutes/60, remainder=minutes%60;
+        if(hours==0)return remainder+"m";
+        return remainder==0?hours+"h":hours+"h "+String.format(Locale.getDefault(),"%02d",remainder)+"m";
+    }
+    private String sleepDateLabel(long timestamp) {
+        return new SimpleDateFormat("EEE, d MMM",Locale.getDefault()).format(new Date(timestamp));
+    }
+    private String sleepTimeLabel(long timestamp) {
+        String pattern=android.text.format.DateFormat.is24HourFormat(this)?"HH:mm":"h:mm a";
+        return new SimpleDateFormat(pattern,Locale.getDefault()).format(new Date(timestamp));
+    }
+    private String sleepClockLabel(int hour,int minute) {
+        Calendar time=Calendar.getInstance();
+        time.set(Calendar.HOUR_OF_DAY,hour);time.set(Calendar.MINUTE,minute);
+        time.set(Calendar.SECOND,0);time.set(Calendar.MILLISECOND,0);
+        return sleepTimeLabel(time.getTimeInMillis());
+    }
+
+    private void promptSleep(GlowDb.SleepEntry existing) {
+        final Calendar wakeDate=Calendar.getInstance();
+        final int[] bedtime={22,0}, wake={6,0};
+        if(existing!=null) {
+            wakeDate.setTimeInMillis(existing.wakeAt);
+            Calendar bedCalendar=Calendar.getInstance();bedCalendar.setTimeInMillis(existing.bedtimeAt);
+            Calendar wakeCalendar=Calendar.getInstance();wakeCalendar.setTimeInMillis(existing.wakeAt);
+            bedtime[0]=bedCalendar.get(Calendar.HOUR_OF_DAY);bedtime[1]=bedCalendar.get(Calendar.MINUTE);
+            wake[0]=wakeCalendar.get(Calendar.HOUR_OF_DAY);wake[1]=wakeCalendar.get(Calendar.MINUTE);
+        }
+        LinearLayout form=column();form.setPadding(dp(18),dp(8),dp(18),dp(4));
+        TextView intro=tx("Choose the date you woke up. Duration is calculated from your bedtime and wake time.",13,MUTED,false);
+        form.addView(intro);
+        LinearLayout dateRow=row();dateRow.setGravity(Gravity.CENTER_VERTICAL);
+        dateRow.addView(tx("Wake-up date",13,WHITE,true),new LinearLayout.LayoutParams(0,-2,1));
+        Button dateButton=button(sleepDateLabel(wakeDate.getTimeInMillis()),SURFACE_2,WHITE,12,true);
+        dateRow.addView(dateButton,new LinearLayout.LayoutParams(dp(118),dp(48)));
+        LinearLayout.LayoutParams dateRowLp=lp(-1,-2);dateRowLp.topMargin=dp(6);form.addView(dateRow,dateRowLp);
+        dateButton.setOnClickListener(v->{
+            DatePickerDialog picker=new DatePickerDialog(this,(view,year,month,day)->{
+                wakeDate.set(Calendar.YEAR,year);wakeDate.set(Calendar.MONTH,month);wakeDate.set(Calendar.DAY_OF_MONTH,day);
+                dateButton.setText(sleepDateLabel(wakeDate.getTimeInMillis()));
+            },wakeDate.get(Calendar.YEAR),wakeDate.get(Calendar.MONTH),wakeDate.get(Calendar.DAY_OF_MONTH));
+            picker.getDatePicker().setMaxDate(System.currentTimeMillis());picker.show();
+        });
+        LinearLayout bedRow=row();bedRow.setGravity(Gravity.CENTER_VERTICAL);
+        bedRow.addView(tx("Bedtime",13,WHITE,true),new LinearLayout.LayoutParams(0,-2,1));
+        Button bedButton=button(sleepClockLabel(bedtime[0],bedtime[1]),SURFACE_2,WHITE,13,true);
+        bedRow.addView(bedButton,new LinearLayout.LayoutParams(dp(118),dp(48)));
+        LinearLayout.LayoutParams bedRowLp=lp(-1,-2);bedRowLp.topMargin=dp(7);form.addView(bedRow,bedRowLp);
+        LinearLayout wakeRow=row();wakeRow.setGravity(Gravity.CENTER_VERTICAL);
+        wakeRow.addView(tx("Wake time",13,WHITE,true),new LinearLayout.LayoutParams(0,-2,1));
+        Button wakeButton=button(sleepClockLabel(wake[0],wake[1]),SURFACE_2,WHITE,13,true);
+        wakeRow.addView(wakeButton,new LinearLayout.LayoutParams(dp(118),dp(48)));
+        LinearLayout.LayoutParams wakeRowLp=lp(-1,-2);wakeRowLp.topMargin=dp(7);form.addView(wakeRow,wakeRowLp);
+        TextView preview=tx("",12,GREEN,true);
+        LinearLayout.LayoutParams previewLp=lp(-1,-2);previewLp.topMargin=dp(8);form.addView(preview,previewLp);
+        Runnable updatePreview=()->{
+            int minutes=(wake[0]*60+wake[1]-bedtime[0]*60-bedtime[1]+1440)%1440;
+            preview.setText(minutes==0?"Choose different bedtime and wake times.":"Estimated duration · "+sleepDurationLabel(minutes));
+        };
+        updatePreview.run();
+        bedButton.setOnClickListener(v->new TimePickerDialog(this,(picker,hour,minute)->{
+            bedtime[0]=hour;bedtime[1]=minute;bedButton.setText(sleepClockLabel(hour,minute));updatePreview.run();
+        },bedtime[0],bedtime[1],android.text.format.DateFormat.is24HourFormat(this)).show());
+        wakeButton.setOnClickListener(v->new TimePickerDialog(this,(picker,hour,minute)->{
+            wake[0]=hour;wake[1]=minute;wakeButton.setText(sleepClockLabel(hour,minute));updatePreview.run();
+        },wake[0],wake[1],android.text.format.DateFormat.is24HourFormat(this)).show());
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(existing==null?"Log sleep":"Edit sleep")
+                .setView(form).setNegativeButton("Cancel",null).setPositiveButton("Save night",null).create();
+        dialog.setOnShowListener(ignored->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            if(bedtime[0]==wake[0]&&bedtime[1]==wake[1]){showMessage("Choose different bedtime and wake times.");return;}
+            Calendar wakeAt=(Calendar)wakeDate.clone();
+            wakeAt.set(Calendar.HOUR_OF_DAY,wake[0]);wakeAt.set(Calendar.MINUTE,wake[1]);
+            wakeAt.set(Calendar.SECOND,0);wakeAt.set(Calendar.MILLISECOND,0);
+            Calendar bedAt=(Calendar)wakeDate.clone();
+            bedAt.set(Calendar.HOUR_OF_DAY,bedtime[0]);bedAt.set(Calendar.MINUTE,bedtime[1]);
+            bedAt.set(Calendar.SECOND,0);bedAt.set(Calendar.MILLISECOND,0);
+            if(bedtime[0]*60+bedtime[1]>wake[0]*60+wake[1])bedAt.add(Calendar.DAY_OF_YEAR,-1);
+            if(wakeAt.getTimeInMillis()>System.currentTimeMillis()){showMessage("Wake time must be in the past.");return;}
+            long duration=(wakeAt.getTimeInMillis()-bedAt.getTimeInMillis())/60000L;
+            if(duration<=0||duration>24*60){showMessage("Choose a sleep window of less than 24 hours.");return;}
+            db.saveSleepEntry(GlowDb.sleepDateKey(wakeAt.getTimeInMillis()),bedAt.getTimeInMillis(),wakeAt.getTimeInMillis());
+            dialog.dismiss();rebuild();showMessage("Sleep saved: "+sleepDurationLabel((int)duration)+".");
+        }));
+        dialog.show();
+        if(dialog.getWindow()!=null)dialog.getWindow().setBackgroundDrawable(shape(SURFACE,LINE,18,true));
+    }
 
     private void renderProgress(LinearLayout page) {
         page.addView(tx("Progress", 27, WHITE, true));
-        TextView intro = tx("Review weekly steps and the training records you build.", 13, MUTED, false);
+        TextView intro = tx("Review sleep, weekly steps, and the training records you build.", 13, MUTED, false);
         LinearLayout.LayoutParams introLp = lp(-1, -2); introLp.topMargin = dp(5); page.addView(intro, introLp);
+        renderSleepAnalysis(page);
         renderStepAnalysis(page);
         List<GlowDb.WorkoutSummary> workouts = db.getRecentWorkouts(50);
         if (workouts.isEmpty()) {
@@ -733,6 +954,8 @@ public final class MainActivity extends Activity {
         page.addView(stepTrackingSwitchRow());
         page.addView(settingAction("Step counter notification", stepNotificationStatus(), "check",
                 this::manageStepNotificationAccess));
+        addSectionHeading(page,"Sleep","Compare logged nights with your duration goal");
+        page.addView(settingAction("Nightly sleep goal",sleepGoalLabel(),"clock",this::chooseSleepGoal));
         addSectionHeading(page, "Your data", "Export or restore a local backup");
         Button export = button("Export backup JSON", LIME, BG, 14, true);
         LinearLayout.LayoutParams exportLp = lp(-1, dp(50)); exportLp.topMargin = dp(4);
@@ -1263,6 +1486,21 @@ public final class MainActivity extends Activity {
         else super.onBackPressed();
     }
 
+    private static final class SleepMeterView extends View {
+        private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float progress;
+        SleepMeterView(Context context,float progress){super(context);this.progress=Math.max(0,progress);}
+        @Override protected void onDraw(Canvas canvas){
+            super.onDraw(canvas);float d=getResources().getDisplayMetrics().density;
+            float left=0,right=getWidth(),top=(getHeight()-8*d)/2,bottom=top+8*d;
+            paint.setStyle(Paint.Style.FILL);paint.setColor(SURFACE_2);
+            canvas.drawRoundRect(new RectF(left,top,right,bottom),4*d,4*d,paint);
+            paint.setColor(progress>=1?GREEN:LIME);
+            float filled=Math.max(0,right-left)*Math.min(1,progress);
+            if(filled>0)canvas.drawRoundRect(new RectF(left,top,left+filled,bottom),4*d,4*d,paint);
+        }
+    }
+
     private static final class WaterProgressView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final float value;
@@ -1323,6 +1561,52 @@ public final class MainActivity extends Activity {
         }
         private String compact(int value){if(value>=1000000)return(value/1000000)+"m";if(value>=10000)return(value/1000)+"k";
             if(value>=1000)return(value/1000)+"."+((value%1000)/100)+"k";return Integer.toString(value);}
+    }
+
+    private static final class SleepWeekChartView extends View {
+        private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private int[] values=new int[7];private int goal=480,todayIndex=-1;
+        private final String[] dayLabels=new String[7],dateLabels=new String[7];
+        SleepWeekChartView(Context context){super(context);setContentDescription("Weekly sleep duration chart");}
+        void setData(GlowDb.SleepEntry[] entries,int target,Calendar weekStart,int today){
+            values=new int[7];goal=Math.max(1,target);todayIndex=today;Calendar day=(Calendar)weekStart.clone();
+            java.text.SimpleDateFormat weekday=new java.text.SimpleDateFormat("EE",Locale.getDefault());
+            StringBuilder description=new StringBuilder("Weekly sleep duration chart. ");
+            for(int i=0;i<7;i++){
+                GlowDb.SleepEntry entry=entries[i];values[i]=entry==null?0:entry.durationMinutes();
+                dayLabels[i]=weekday.format(day.getTime());dateLabels[i]=Integer.toString(day.get(Calendar.DAY_OF_MONTH));
+                if(i>0)description.append("; ");
+                description.append(dayLabels[i]).append(": ");
+                description.append(values[i]==0?"no sleep logged":values[i]+" minutes");
+                day.add(Calendar.DAY_OF_YEAR,1);
+            }
+            setContentDescription(description.toString());invalidate();
+        }
+        @Override protected void onDraw(Canvas c){
+            super.onDraw(c);float d=getResources().getDisplayMetrics().density,width=getWidth(),height=getHeight();
+            float left=5*d,right=width-5*d,top=19*d,bottom=height-38*d,chartHeight=Math.max(1,bottom-top);
+            int max=goal;for(int value:values)max=Math.max(max,value);float scale=Math.max(goal*1.12f,max*1.12f);
+            paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(d);paint.setColor(LINE);
+            for(int i=0;i<=3;i++)c.drawLine(left,top+chartHeight*i/3f,right,top+chartHeight*i/3f,paint);
+            paint.setColor(GREEN);paint.setStrokeWidth(1.5f*d);paint.setPathEffect(new android.graphics.DashPathEffect(new float[]{4*d,4*d},0));
+            c.drawLine(left,bottom-chartHeight*goal/scale,right,bottom-chartHeight*goal/scale,paint);
+            paint.setPathEffect(null);paint.setStyle(Paint.Style.FILL);
+            float gap=8*d,barWidth=(right-left-gap*6)/7f;
+            for(int i=0;i<7;i++){
+                float x=left+i*(barWidth+gap),barHeight=chartHeight*values[i]/scale,y=bottom-barHeight;
+                paint.setColor(values[i]<=0?SURFACE_2:(values[i]>=goal?GREEN:LIME));
+                c.drawRoundRect(new RectF(x,Math.min(y,bottom-3*d),x+barWidth,bottom),4*d,4*d,paint);
+
+                if(values[i]>0){paint.setColor(WHITE);paint.setTextSize(8*d);paint.setTypeface(Typeface.create("sans-serif",Typeface.BOLD));paint.setTextAlign(Paint.Align.CENTER);
+                    c.drawText(compact(values[i]),x+barWidth/2,Math.max(top+9*d,y-4*d),paint);}
+                paint.setColor(i==todayIndex?LIME:MUTED);paint.setTextSize(9*d);paint.setTypeface(Typeface.create("sans-serif",Typeface.NORMAL));paint.setTextAlign(Paint.Align.CENTER);
+                c.drawText(dayLabels[i],x+barWidth/2,height-18*d,paint);c.drawText(dateLabels[i],x+barWidth/2,height-4*d,paint);
+            }
+        }
+        private String compact(int minutes){
+            if(minutes%60==0)return (minutes/60)+"h";
+            return String.format(Locale.getDefault(),"%.1fh",minutes/60f);
+        }
     }
 
     private static final class VolumeChartView extends View {
