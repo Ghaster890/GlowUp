@@ -15,8 +15,10 @@ import java.util.Calendar;
 final class ReminderScheduler {
     static final String ACTION_GYM = "com.glowup.app.reminder.GYM";
     static final String ACTION_WATER = "com.glowup.app.reminder.WATER";
+    static final String ACTION_TASK = "com.glowup.app.reminder.TASK";
     static final String CHANNEL_GYM = "glowup_gym";
     static final String CHANNEL_WATER = "glowup_water";
+    static final String CHANNEL_TASK = "glowup_tasks";
     private static final int GYM_ID = 19001;
     private static final int WATER_ID = 60001;
     private static final int REMINDER_RULES_VERSION = 2;
@@ -48,12 +50,58 @@ final class ReminderScheduler {
         else cancel(context, GYM_ID, ACTION_GYM);
         if (prefs.getBoolean("water_enabled", true)) scheduleWater(context, prefs);
         else cancel(context, WATER_ID, ACTION_WATER);
+        scheduleTaskReminders(context);
     }
 
     static void scheduleNext(Context context, SharedPreferences prefs, String action) {
         if (ACTION_GYM.equals(action) && prefs.getBoolean("gym_enabled", true)) scheduleGym(context, prefs);
         else if (ACTION_WATER.equals(action) && prefs.getBoolean("water_enabled", true)) scheduleWater(context, prefs);
     }
+
+    private static void scheduleTaskReminders(Context context) {
+        GlowDb db = new GlowDb(context);
+        try {
+            for (GlowDb.DailyTask task : db.getPendingTaskReminders(System.currentTimeMillis()))
+                scheduleTaskReminder(context, task);
+        } finally { db.close(); }
+    }
+
+    static void scheduleTaskReminder(Context context, GlowDb.DailyTask task) {
+        if (task == null) return;
+        if (task.done || task.reminderAt <= System.currentTimeMillis()) {
+            cancelTaskReminder(context, task.id); return;
+        }
+        AlarmManager manager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (manager == null) return;
+        Intent intent = new Intent(context, ReminderReceiver.class);
+        intent.setAction(ACTION_TASK); intent.putExtra("task_id", task.id);
+        intent.setData(Uri.parse("glowup://task/" + Uri.encode(task.id)));
+        PendingIntent pending = PendingIntent.getBroadcast(context, taskRequestCode(task.id), intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        try {
+            if (Build.VERSION.SDK_INT < 31 || manager.canScheduleExactAlarms())
+                manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, task.reminderAt, pending);
+            else manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, task.reminderAt, pending);
+        } catch (SecurityException e) {
+            manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, task.reminderAt, pending);
+        }
+    }
+
+    static void cancelTaskReminder(Context context, String taskId) {
+        if (taskId == null || taskId.isEmpty()) return;
+        Intent intent = new Intent(context, ReminderReceiver.class);
+        intent.setAction(ACTION_TASK); intent.setData(Uri.parse("glowup://task/" + Uri.encode(taskId)));
+        PendingIntent pending = PendingIntent.getBroadcast(context, taskRequestCode(taskId), intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        AlarmManager manager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (manager != null) manager.cancel(pending);
+        pending.cancel();
+        NotificationManager notifications=context.getSystemService(NotificationManager.class);
+        if(notifications!=null)notifications.cancel(taskNotificationId(taskId));
+    }
+
+    static int taskRequestCode(String taskId) { return 72000 + (taskId == null ? 0 : (taskId.hashCode() & 0x00ffffff)); }
+    static int taskNotificationId(String taskId) { return 92000 + (taskId == null ? 0 : (taskId.hashCode() & 0x00ffffff)); }
 
     private static void scheduleGym(Context context, SharedPreferences prefs) {
         Calendar now = Calendar.getInstance();
@@ -151,5 +199,8 @@ final class ReminderScheduler {
         water.setDescription("Hydration reminders outside your quiet hours.");
         manager.createNotificationChannel(gym);
         manager.createNotificationChannel(water);
+        NotificationChannel tasks = new NotificationChannel(CHANNEL_TASK, "Task reminders", NotificationManager.IMPORTANCE_DEFAULT);
+        tasks.setDescription("Alerts for tasks in your daily notes.");
+        manager.createNotificationChannel(tasks);
     }
 }

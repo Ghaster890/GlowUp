@@ -34,6 +34,7 @@ public final class StepTrackingService extends Service implements SensorEventLis
     private Sensor stepSensor;
     private HandlerThread sensorThread;
     private Handler sensorHandler;
+    private boolean usingStepDetector;
     private int bootCount=-1;
     private boolean tracking;
     private int lastNotificationSteps=-1;
@@ -50,7 +51,9 @@ public final class StepTrackingService extends Service implements SensorEventLis
         if(!prefs.getBoolean("steps_enabled",false)||!hasRecognitionPermission()){stopSelf();return START_NOT_STICKY;}
         startAsForeground(db.getTodayStepCount());
         sensorManager=getSystemService(SensorManager.class);
-        stepSensor=sensorManager==null?null:sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER);
+        Sensor detector=sensorManager==null?null:sensorManager.getDefaultSensor(Sensor.TYPE_STEP_DETECTOR);
+        stepSensor=detector!=null?detector:(sensorManager==null?null:sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER));
+        usingStepDetector=detector!=null;
         if(stepSensor==null){failTracking();return START_NOT_STICKY;}
         sensorThread=new HandlerThread("GlowUpStepSensor");sensorThread.start();sensorHandler=new Handler(sensorThread.getLooper());
         try{tracking=sensorManager.registerListener(this,stepSensor,SensorManager.SENSOR_DELAY_NORMAL,sensorHandler);}catch(SecurityException e){tracking=false;}
@@ -83,9 +86,17 @@ public final class StepTrackingService extends Service implements SensorEventLis
     private void updateNotification(int steps){NotificationManager m=getSystemService(NotificationManager.class);if(m!=null)m.notify(NOTIFICATION_ID,buildNotification(steps));lastNotificationSteps=steps;}
     @Override public void onSensorChanged(SensorEvent event){
         if(!tracking||event==null||event.values.length==0)return;
-        int total=Math.max(0,Math.round(event.values[0]));long now=System.currentTimeMillis();
+        long now=System.currentTimeMillis();
         long since=Math.max(0,SystemClock.elapsedRealtimeNanos()-event.timestamp);long eventTime=Math.max(0,now-since/1000000L);
-        int today=db.recordSensorSteps(total,bootCount,GlowDb.stepDateKey(eventTime),GlowDb.stepDateKey(now));
+        int today;
+        if(usingStepDetector){
+            int detectedSteps=Math.max(0,Math.round(event.values[0]));
+            if(detectedSteps==0)return;
+            today=db.recordDetectedSteps(detectedSteps,GlowDb.stepDateKey(eventTime),GlowDb.stepDateKey(now));
+        }else{
+            int total=Math.max(0,Math.round(event.values[0]));
+            today=db.recordSensorSteps(total,bootCount,GlowDb.stepDateKey(eventTime),GlowDb.stepDateKey(now));
+        }
         sendStepUpdate();if(today!=lastNotificationSteps)updateNotification(today);
     }
     @Override public void onAccuracyChanged(Sensor sensor,int accuracy){}

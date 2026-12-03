@@ -22,12 +22,13 @@ The APK is debug-signed for direct installation. It is not a Play Store release.
 - An editable, six-day, machine-only Push / Pull / Legs plan repeated twice weekly, with Sunday as the rest day. Each movement shows its machine, sets, and rep range.
 - A daily gym reminder 30 minutes before the selected session time (19:00 by default).
 - On-device step tracking with a configurable 10,000-step goal, daily history, and a week-by-week graph with totals, averages, goal days, and best day. Background counting uses the phone step sensor and an ongoing notification; manual entries are available if the device has no compatible sensor.
-- Manual sleep logging from bedtime and wake time, with a configurable duration goal and weekly history. Duration is calculated from the entered times; sleep stages are not measured.
 - Water reminders every 60 minutes during active hours, with default quiet hours from 22:00 to 08:00. Settings includes a test notification.
 - A daily hydration goal of 5,000 ml.
 - Workout logging for weight, reps, completed sets, and previous-session reference.
 - Personal records, an eight-week training-volume chart, and workout history.
-- JSON backup and restore in Settings. Restore merges records and keeps existing entries.
+- Daily to-do notes with optional notification reminders at the time you choose.
+- Meal tracking with food search, portion sizes, calorie and macro totals, and available micronutrients. Nutrition search uses Open Food Facts; logged meals are stored on-device.
+- JSON backup and restore in Settings. Restore merges records and keeps existing entries, including notes and meals.
 
 Gym session time, water interval, quiet hours, hydration goal, and weight units can be changed in Settings. The gym alert arrives 30 minutes before the session. If Android exact-alarm access is unavailable, reminders use inexact alarms and may be delayed by the operating system. Step tracking stays in an ongoing notification while automatic tracking is enabled.
 
@@ -42,11 +43,11 @@ Gym session time, water interval, quiet hours, hydration goal, and weight units 
 | Friday - Pull B | Back thickness, rear delts, biceps | Close-Grip Lat Pulldown (Lat Pulldown Machine) 3 x 10-12; Iso-Lateral Row (Row Machine) 3 x 10-12; Seated Cable Row (Cable Row Machine) 3 x 10-12; Straight-Arm Pulldown (Cable Machine) 2 x 12-15; Reverse Pec Deck (Rear Delt Machine) 2 x 12-15; Preacher Curl (Biceps Curl Machine) 3 x 10-12; Cable Biceps Curl (Cable Machine) 2 x 12-15. |
 | Saturday - Legs B | Hamstrings, glutes, calves, abs | Lying Leg Curl (Leg Curl Machine) 3 x 10-12; Leg Press, feet slightly higher (Leg Press Machine) 3 x 10-12; Leg Extension (Leg Extension Machine) 2 x 12-15; Glute Kickback (Glute Kickback Machine) 3 x 12 each leg; Hip Adduction (Hip Adductor Machine) 2 x 15; Standing Calf Raise (Calf Raise Machine) 3 x 12-15; Abdominal Crunch (Ab Crunch Machine) 3 x 15; Abdominal Flexion (Ab Crunch Machine) 2 x 12-15. |
 
-Warm up for 5-10 minutes. Rest 90-120 seconds after compound machine movements and 60-90 seconds after isolation movements. Use controlled reps and finish most sets with 1-3 reps in reserve. Once every set reaches the top of its rep range with good form, increase the load by the smallest available increment. After lifting, use an incline treadmill for 20-25 minutes at 3-6% incline, or optionally cycle for 10-15 minutes. Aim for 8,000-10,000 steps and 7-9 hours of sleep each day; Sunday is for recovery. The suggested routine is to run for 8-12 weeks and review progress every 2-4 weeks.
+Warm up for 5-10 minutes. Rest 90-120 seconds after compound machine movements and 60-90 seconds after isolation movements. Use controlled reps and finish most sets with 1-3 reps in reserve. Once every set reaches the top of its rep range with good form, increase the load by the smallest available increment. After lifting, use an incline treadmill for 20-25 minutes at 3-6% incline, or optionally cycle for 10-15 minutes. Aim for 8,000-10,000 steps each day; Sunday is for recovery. The suggested routine is to run for 8-12 weeks and review progress every 2-4 weeks.
 
 ## Offline data and privacy
 
-GlowUp stores workout, sleep, step, and hydration records on the phone and does not require an account or internet access. Uninstalling the app removes its local database, so export a backup first if you want to preserve your records.
+GlowUp stores workout, step, hydration, task, and meal records on the phone. Food search uses the Open Food Facts catalogue and needs an internet connection; recent logged foods and all saved records remain available offline. Food data can be incomplete and portion totals are estimates scaled from the source values. Search phrases are sent to Open Food Facts. GlowUp does not require an account. Uninstalling the app removes its local database, so export a backup first if you want to preserve your records.
 
 ## Build from source
 
